@@ -308,6 +308,8 @@ input[type="number"],
 input[type="email"],
 input[type="password"],
 input[type="search"],
+input[type="date"],
+input[type="tel"],
 select,
 textarea,
 .target {
@@ -2141,4 +2143,105 @@ textarea.note-input {
   border-color: #f4707c40;
   background: var(--danger-soft);
   color: var(--danger);
+}
+
+/* ============================================================
+   Add customer
+   ============================================================ */
+
+.form-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px 16px;
+}
+
+.form-grid .span-2 {
+  grid-column: 1 / -1;
+}
+
+.stack-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.field-hint {
+  display: block;
+  color: var(--faint);
+  font-size: 12px;
+  font-weight: 450;
+  line-height: 1.45;
+}
+
+.field-opt {
+  color: var(--faint);
+  font-weight: 500;
+}
+
+.password-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.password-row input {
+  flex: 1;
+  min-width: 0;
+}
+
+.banner-ok {
+  background: var(--success-soft);
+  border: 1px solid #4ecf9a55;
+  border-radius: var(--radius-sm);
+  padding: 14px 16px;
+  margin-bottom: 16px;
+}
+
+.banner-ok h2 {
+  margin: 0 0 6px;
+  font-size: 16px;
+}
+
+.confirm-grid {
+  display: grid;
+  grid-template-columns: 7.5rem 1fr auto;
+  gap: 8px 10px;
+  align-items: center;
+  margin-top: 12px;
+}
+
+.confirm-grid .label {
+  color: var(--faint);
+  font-size: 12px;
+  font-weight: 650;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.confirm-grid code {
+  display: block;
+  padding: 6px 8px;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 640px) {
+  .form-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .form-grid .span-2 {
+    grid-column: auto;
+  }
+
+  .password-row {
+    flex-wrap: wrap;
+  }
+
+  .confirm-grid {
+    grid-template-columns: 1fr;
+  }
 }

@@ -9,6 +9,7 @@ import { isAuthPath } from "@/lib/authPaths";
 const LINKS = [
   { href: "/admin/workspace", label: "EmoSpace" },
   { href: "/admin/facts", label: "Manage Facts" },
+  { href: "/admin/customers", label: "Add customer" },
 ];
 
 export default function AdminLayout({ children }: { children: React.ReactNode }) {
