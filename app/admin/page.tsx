@@ -47,7 +47,7 @@ const RELATIONSHIP_LABEL: Record<string, string> = {
 
 const REPORT_LABEL: Record<string, string> = {
   overview: "Overview (1 page)",
-  full: "Full Report",
+  full: "EmoWave Full",
   fwm: "Financial Wealth (FWM)",
   career: "Career",
   relationship: "Relationship",

@@ -881,11 +881,11 @@ function WorkspaceView() {
   // for each EMOWAVE- SKU). Staff read these in purchase and delivery messages
   // ("bought X, not Y"), so they have to be the words the CUSTOMER saw at
   // checkout — a staff-invented shorthand turns every such message into a
-  // translation exercise. "Full Report" has no store entry: it is not sold
-  // separately, only rendered.
+  // translation exercise. EmoWave Full is sold as EMOWAVE-FULL and renders
+  // as the multi-page full report.
   const REPORT_LABELS: Record<string, string> = {
     overview: "EmoWave Report",
-    full: "Full Report",
+    full: "EmoWave Full",
     fwm: "Financial Wealth Management Report",
     career: "EmoWave Career",
     relationship: "EmoWave Relationship",
@@ -1262,15 +1262,12 @@ function WorkspaceView() {
                     tiles below hit this same endpoint with ?theme=, which
                     keeps a SUBSET — Career shows 4 of the 9 sections and
                     Relationship 4, so neither is a substitute for this one.
-                    Not a Quantemo product, so it carries a state only once it
-                    has actually been sent (see the tile itself). */}
+                    Sold as EMOWAVE-FULL, so a purchase lights this tile the
+                    same way the other report tiles do. */}
                 <ToolTile
                   id="full"
-                  label="Full Report"
-                  // "none" would dim this as "not purchased", which is
-                  // misleading for a report that cannot be purchased at all.
-                  // Undefined leaves it neutral; a real delivery still shows.
-                  state={tileState("full") === "none" ? undefined : tileState("full")}
+                  label="EmoWave Full"
+                  state={tileState("full")}
                   onClick={() => openReportPreview(`/api/generate-report?assessmentId=${selectedId}`, "EmoWave Full Report")}
                 />
                 {THEMES.map((t) => (
