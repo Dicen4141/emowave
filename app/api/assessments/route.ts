@@ -2,7 +2,8 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { getAdminUser } from "@/lib/adminAuth";
 import { lookupQuantemoUser } from "@/lib/quantemo";
-import { listPendingQuantemoClients } from "@/lib/quantemoRegistered";
+import { listWorkspaceQuantemoDirectory } from "@/lib/quantemoRegistered";
+import type { QuantemoDirectoryUser } from "@/lib/workspaceClients";
 
 export const runtime = "nodejs";
 
@@ -11,16 +12,19 @@ export const runtime = "nodejs";
 export async function GET() {
   const assessments = await prisma.assessment.findMany({
     orderBy: { createdAt: "desc" },
-    include: { _count: { select: { facts: true } } },
+    include: { _count: { select: { facts: true } }, client: { select: { quantemoUuid: true } } },
   });
 
   // Registered Quantemo customers who are not in EmoWave yet. Facts and
-  // Reports ignore this extra field; EmoSpace uses it so staff can pick
+  // Reports ignore the extra fields; EmoSpace uses them so staff can pick
   // someone who signed up but never bought, without adding them by hand.
   // A Quantemo outage must not hide the EmoWave clients already on file.
-  let pendingQuantemoClients: Awaited<ReturnType<typeof listPendingQuantemoClients>> = [];
+  let pendingQuantemoClients: Awaited<ReturnType<typeof listWorkspaceQuantemoDirectory>>["pending"] = [];
+  let quantemoDirectory: QuantemoDirectoryUser[] = [];
   try {
-    pendingQuantemoClients = await listPendingQuantemoClients();
+    const listed = await listWorkspaceQuantemoDirectory();
+    pendingQuantemoClients = listed.pending;
+    quantemoDirectory = listed.directory;
   } catch (err) {
     console.error("Listing registered Quantemo customers failed:", err);
   }
@@ -34,11 +38,14 @@ export async function GET() {
       // its own single-round group.
       clientId: a.clientId?.toString() ?? null,
       customerId: a.customerId,
+      customerEmail: a.customerEmail,
+      quantemoUuid: a.client?.quantemoUuid ?? null,
       status: a.status,
       factCount: a._count.facts,
       createdAt: a.createdAt,
     })),
     pendingQuantemoClients,
+    quantemoDirectory,
   });
 }
 

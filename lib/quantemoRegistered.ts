@@ -107,13 +107,20 @@ async function existingWorkspaceClients() {
 }
 
 /**
- * Registered Quantemo customers who are not already in EmoSpace. Existing
- * EmoWave clients stay on the assessments list even when they are unlinked
- * or would look like a test account.
+ * Registered Quantemo customers who are not already in EmoSpace. The
+ * directory is also returned so EmoSpace can apply the same hide rules to
+ * EmoWave rows that already exist.
  */
-export async function listPendingQuantemoClients(): Promise<PendingQuantemoClient[]> {
+export async function listWorkspaceQuantemoDirectory(): Promise<{
+  directory: QuantemoDirectoryUser[];
+  pending: PendingQuantemoClient[];
+}> {
   const [directory, existing] = await Promise.all([listRegisteredQuantemoUsers(), existingWorkspaceClients()]);
-  return pendingQuantemoClients(directory, existing);
+  return { directory, pending: pendingQuantemoClients(directory, existing) };
+}
+
+export async function listPendingQuantemoClients(): Promise<PendingQuantemoClient[]> {
+  return (await listWorkspaceQuantemoDirectory()).pending;
 }
 
 export function registeredCustomerName(user: QuantemoDirectoryUser): string {

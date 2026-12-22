@@ -7,9 +7,23 @@ import { studioTool, type StudioTool, type StudioToolKind, type StudioLength } f
 // Type-only: lib/autoDeliver pulls in Prisma and Puppeteer, so this must
 // never become a value import or it drags the server bundle into the client.
 import type { AutoDeliverResult } from "@/lib/autoDeliver";
-import { parseQuantemoOptionValue, quantemoOptionValue, type PendingQuantemoClient } from "@/lib/workspaceClients";
+import {
+  isVisibleWorkspaceAssessment,
+  parseQuantemoOptionValue,
+  quantemoOptionValue,
+  type PendingQuantemoClient,
+  type QuantemoDirectoryUser,
+} from "@/lib/workspaceClients";
 
-type AssessmentSummary = { id: string; clientId: string | null; customerId: string; factCount: number; createdAt: string };
+type AssessmentSummary = {
+  id: string;
+  clientId: string | null;
+  customerId: string;
+  customerEmail?: string | null;
+  quantemoUuid?: string | null;
+  factCount: number;
+  createdAt: string;
+};
 type Source = { sourceReport: string; fieldCount: number };
 type ChatTurn = { role: "user" | "assistant"; text: string };
 type ExtractResult = {
@@ -462,7 +476,10 @@ function WorkspaceView() {
         return res.json();
       })
       .then((data) => {
-        const list: AssessmentSummary[] = data.assessments ?? [];
+        const directory: QuantemoDirectoryUser[] = Array.isArray(data.quantemoDirectory) ? data.quantemoDirectory : [];
+        const list: AssessmentSummary[] = (data.assessments ?? []).filter((row: AssessmentSummary) =>
+          isVisibleWorkspaceAssessment(row, directory),
+        );
         setAssessments(list);
         setPendingQuantemoClients(Array.isArray(data.pendingQuantemoClients) ? data.pendingQuantemoClients : []);
         if (selectAfter) setSelectedId(selectAfter);
