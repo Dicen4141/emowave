@@ -2,6 +2,7 @@ import { randomBytes } from "crypto";
 import { createClient } from "@supabase/supabase-js";
 import { parseCustomerInput, type ParsedCustomer } from "@/lib/quantemoSignupFields";
 import {
+  REFERRER_ROLES,
   normalizeReferrerRole,
   referrerCountryLabel,
   referrerDisplayName,
@@ -344,6 +345,11 @@ function toReferrer(row: ReferrerRow): QuantemoReferrer | null {
  * Referral codes stay on the server — the form only receives id, name, role
  * and country. Inactive rows and rows with no code are left out, because
  * picking them could not be applied the way a typed code is applied today.
+ *
+ * public.users.role is the enum user_role. ILIKE / LIKE are not defined on
+ * that type (`operator does not exist: user_role ~~* unknown`), so the list
+ * uses an exact `.in("role", …)` match. Every matching account is included;
+ * this query does not drop test-style names or ids.
  */
 export async function listQuantemoReferrers(): Promise<{ referrers: QuantemoReferrer[] } | Fail> {
   if (!authConfig()) return { ok: false, status: 503, error: "Quantemo is not configured on this server." };
@@ -354,7 +360,7 @@ export async function listQuantemoReferrers(): Promise<{ referrers: QuantemoRefe
     const { data, error } = await admin
       .from("users")
       .select("id, first_name, last_name, role, country, is_active, referral_code")
-      .or("role.ilike.coach,role.ilike.master,role.ilike.grandmaster")
+      .in("role", [...REFERRER_ROLES])
       .range(from, from + REFERRER_PAGE - 1);
     if (error) {
       console.error("Quantemo referrer list failed:", error.message);
