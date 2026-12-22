@@ -1,6 +1,13 @@
 import { randomBytes } from "crypto";
 import { createClient } from "@supabase/supabase-js";
 import { parseCustomerInput, type ParsedCustomer } from "@/lib/quantemoSignupFields";
+import {
+  normalizeReferrerRole,
+  referrerCountryLabel,
+  referrerDisplayName,
+  sortReferrers,
+  type QuantemoReferrer,
+} from "@/lib/quantemoReferrers";
 
 /**
  * Only the Quantemo tables this module writes. An untyped createClient()
@@ -15,10 +22,13 @@ type QuantemoDb = {
           id: number;
           uuid: string;
           email: string;
+          first_name: string | null;
+          last_name: string | null;
           role: string | null;
           is_super_admin: boolean | null;
           is_active: boolean | null;
           referral_code: string;
+          country: string | null;
         };
         Insert: {
           uuid: string;
@@ -95,8 +105,10 @@ export type CreatedCustomer = {
   password: string;
   loginUrl: string;
   referralCode: string;
-  /** The code that was accepted, or null when the field was left blank. */
+  /** The code that was accepted, or null when No referrer was chosen. */
   referredByCode: string | null;
+  /** Display name of the chosen referrer, or null when No referrer was chosen. */
+  referredByName: string | null;
   role: "free";
   createdAt: string;
   createdBy: string;
@@ -202,7 +214,11 @@ async function deleteAuthUser(id: string): Promise<boolean> {
  * throws an opaque AuthRetryableFetchError against this project; a plain fetch
  * to the same endpoint works (see scripts/create-admin.mjs).
  */
-async function createAuthUser(input: ParsedCustomer, staffEmail: string): Promise<{ ok: true; user: AuthUserRecord } | Fail> {
+async function createAuthUser(
+  input: ParsedCustomer,
+  staffEmail: string,
+  referredByCode: string | null,
+): Promise<{ ok: true; user: AuthUserRecord } | Fail> {
   const cfg = authConfig();
   if (!cfg) return { ok: false, status: 503, error: "Quantemo is not configured on this server." };
 
@@ -218,7 +234,7 @@ async function createAuthUser(input: ParsedCustomer, staffEmail: string): Promis
       user_metadata: {
         first_name: input.firstName,
         last_name: input.lastName,
-        referred_by_code: input.referralCode,
+        referred_by_code: referredByCode,
         whatsapp_contact: input.whatsappE164,
         ic_number: null,
         date_of_birth: input.dob,
@@ -296,6 +312,101 @@ async function generateReferralCode(firstName: string): Promise<string> {
     if (!data) return code;
   }
   throw new Error("Could not generate a unique referral code.");
+}
+
+type ReferrerRow = {
+  id: number;
+  first_name: string | null;
+  last_name: string | null;
+  role: string | null;
+  country: string | null;
+  is_active: boolean | null;
+  referral_code: string | null;
+};
+
+const REFERRER_PAGE = 1000;
+
+function toReferrer(row: ReferrerRow): QuantemoReferrer | null {
+  const role = normalizeReferrerRole(row.role);
+  if (!role) return null;
+  if (row.is_active === false) return null;
+  if (!row.referral_code) return null;
+  return {
+    id: row.id,
+    name: referrerDisplayName(row.first_name, row.last_name, row.id),
+    role,
+    country: referrerCountryLabel(row.country),
+  };
+}
+
+/**
+ * Coaches, masters and grandmasters the office can pick as a referrer.
+ * Referral codes stay on the server — the form only receives id, name, role
+ * and country. Inactive rows and rows with no code are left out, because
+ * picking them could not be applied the way a typed code is applied today.
+ */
+export async function listQuantemoReferrers(): Promise<{ referrers: QuantemoReferrer[] } | Fail> {
+  if (!authConfig()) return { ok: false, status: 503, error: "Quantemo is not configured on this server." };
+
+  const admin = db();
+  const rows: ReferrerRow[] = [];
+  for (let from = 0; ; from += REFERRER_PAGE) {
+    const { data, error } = await admin
+      .from("users")
+      .select("id, first_name, last_name, role, country, is_active, referral_code")
+      .or("role.ilike.coach,role.ilike.master,role.ilike.grandmaster")
+      .range(from, from + REFERRER_PAGE - 1);
+    if (error) {
+      console.error("Quantemo referrer list failed:", error.message);
+      return { ok: false, status: 502, error: "Quantemo could not load the referrer list." };
+    }
+    const page = (data ?? []) as ReferrerRow[];
+    rows.push(...page);
+    if (page.length < REFERRER_PAGE) break;
+  }
+
+  return { referrers: sortReferrers(rows.map(toReferrer).filter((row): row is QuantemoReferrer => row !== null)) };
+}
+
+/**
+ * Look up the chosen person's referral code on the server. The browser only
+ * sends their Quantemo user id. A missing id is the same as leaving the old
+ * referral-code field blank.
+ */
+async function resolveReferrer(
+  referrerId: number | null,
+): Promise<{ uplineId: number | null; referredByCode: string | null; referredByName: string | null } | Fail> {
+  if (!referrerId) {
+    const blank = await resolveUpline(null);
+    if ("ok" in blank) return blank;
+    return { ...blank, referredByName: null };
+  }
+
+  const { data, error } = await db()
+    .from("users")
+    .select("id, first_name, last_name, role, country, is_active, referral_code")
+    .eq("id", referrerId)
+    .maybeSingle();
+  if (error) {
+    console.error("Referrer lookup failed:", error.message);
+    return { ok: false, status: 502, error: "Quantemo could not check that referrer. Nothing was saved." };
+  }
+  const row = data as ReferrerRow | null;
+  if (!row) {
+    return { ok: false, status: 400, error: "That referrer is not on the list. Choose someone else, or No referrer." };
+  }
+  const referrer = toReferrer(row);
+  if (!referrer) {
+    return {
+      ok: false,
+      status: 400,
+      error: "That person cannot be a referrer. Choose a coach, master or grandmaster, or No referrer.",
+    };
+  }
+
+  const upline = await resolveUpline(row.referral_code);
+  if ("ok" in upline) return upline;
+  return { ...upline, referredByName: referrer.name };
 }
 
 /**
@@ -401,7 +512,7 @@ export async function createOfficeCustomer(staffEmail: string, raw: unknown): Pr
     };
   }
 
-  const upline = await resolveUpline(input.referralCode);
+  const upline = await resolveReferrer(input.referrerId);
   if ("ok" in upline) return upline;
 
   let ownCode: string;
@@ -412,11 +523,11 @@ export async function createOfficeCustomer(staffEmail: string, raw: unknown): Pr
     return { ok: false, status: 502, error: "Quantemo could not assign a referral code. Nothing was saved." };
   }
 
-  const created = await createAuthUser(input, staffEmail);
+  const created = await createAuthUser(input, staffEmail, upline.referredByCode);
   if (!created.ok) return created;
 
-  // The code the member typed is stored only after it has been resolved to the
-  // canonical value. createProfile writes the same columns; role, is_super_admin
+  // The chosen referrer's code is stored only after the server has looked it
+  // up from their user id. createProfile writes the same columns; role, is_super_admin
   // and is_active are left to their defaults (free / false / true) so this can
   // never insert an admin.
   const { data, error } = await db()
@@ -499,6 +610,7 @@ export async function createOfficeCustomer(staffEmail: string, raw: unknown): Pr
       loginUrl: loginUrl(),
       referralCode: row.referral_code,
       referredByCode: upline.referredByCode,
+      referredByName: upline.referredByName,
       role: "free",
       createdAt: created.user.created_at ?? new Date().toISOString(),
       createdBy: staffEmail,

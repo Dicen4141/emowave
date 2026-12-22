@@ -20,7 +20,7 @@ function validBody(overrides: Record<string, unknown> = {}) {
     gender: "female",
     country: "MY",
     whatsapp: "012-345 6789",
-    referralCode: "",
+    referrerId: "",
     ...overrides,
   };
 }
@@ -78,7 +78,19 @@ describe("parseCustomerInput", () => {
     assert.equal(parsed.value.email, "customer@example.com");
     assert.equal(parsed.value.whatsappE164, "60123456789");
     assert.equal(parsed.value.country, "MY");
-    assert.equal(parsed.value.referralCode, null);
+    assert.equal(parsed.value.referrerId, null);
+  });
+
+  it("accepts a referrer id and ignores a referral code from the browser", () => {
+    const parsed = parseCustomerInput(validBody({ referrerId: "42", referralCode: "TH-COACH-0421" }));
+    assert.equal(parsed.ok, true);
+    if (!parsed.ok) return;
+    assert.equal(parsed.value.referrerId, 42);
+  });
+
+  it("rejects a referrer id that is not a positive integer", () => {
+    const parsed = parseCustomerInput(validBody({ referrerId: "coach" }));
+    assert.equal(parsed.ok, false);
   });
 
   it("rejects a weak password and an unknown referral is left to the server", () => {

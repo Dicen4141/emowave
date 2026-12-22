@@ -220,17 +220,39 @@ export type ParsedCustomer = {
   dob: string;
   gender: Gender;
   country: string | null;
-  referralCode: string | null;
+  /** Quantemo users.id of the chosen coach/master/grandmaster, or null for "No referrer". */
+  referrerId: number | null;
 };
 
 function asString(value: unknown): string {
   return typeof value === "string" ? value.trim() : "";
 }
 
+/** Empty / missing means "No referrer". Anything else must be a positive integer id. */
+function parseReferrerId(value: unknown): { ok: true; id: number | null } | { ok: false; error: string } {
+  if (value === undefined || value === null || value === "") return { ok: true, id: null };
+  if (typeof value === "number") {
+    if (Number.isInteger(value) && value > 0) return { ok: true, id: value };
+    return { ok: false, error: "Choose a referrer from the list, or No referrer." };
+  }
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    if (!trimmed) return { ok: true, id: null };
+    if (/^\d+$/.test(trimmed)) {
+      const id = Number(trimmed);
+      if (id > 0) return { ok: true, id };
+    }
+  }
+  return { ok: false, error: "Choose a referrer from the list, or No referrer." };
+}
+
 /**
  * One gate for the form and the API. The first problem wins, in the same
  * order the storefront checks: required profile fields, then the password,
  * then the phone number.
+ *
+ * A referral code from the browser is ignored. The office form submits the
+ * referrer's Quantemo user id; the server looks up that person's code.
  */
 export function parseCustomerInput(raw: unknown): { ok: true; value: ParsedCustomer } | { ok: false; error: string } {
   const body = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
@@ -241,7 +263,7 @@ export function parseCustomerInput(raw: unknown): { ok: true; value: ParsedCusto
   const dob = asString(body.dob ?? body.date_of_birth);
   const gender = asString(body.gender);
   const countryRaw = asString(body.country).toUpperCase();
-  const referralCode = asString(body.referralCode ?? body.referred_by_code);
+  const referrer = parseReferrerId(body.referrerId ?? body.referrer_id);
   const whatsapp = asString(body.whatsapp ?? body.whatsapp_contact);
 
   if (!firstName || firstName.length > 80) return { ok: false, error: "Enter a first name (80 characters or fewer)." };
@@ -252,7 +274,7 @@ export function parseCustomerInput(raw: unknown): { ok: true; value: ParsedCusto
   if (!validDob(dob)) return { ok: false, error: "Enter a real date of birth. Quantemo accepts ages from 1 to 120." };
   if (!GENDERS.includes(gender as Gender)) return { ok: false, error: "Choose a gender." };
   if (countryRaw && !COUNTRY_DIAL[countryRaw]) return { ok: false, error: "Choose a country from the list." };
-  if (referralCode.length > 20) return { ok: false, error: "Referral codes are 20 characters or fewer." };
+  if (!referrer.ok) return referrer;
 
   const passwordError = checkCustomerPassword(password, email);
   if (passwordError) return { ok: false, error: passwordError };
@@ -271,7 +293,7 @@ export function parseCustomerInput(raw: unknown): { ok: true; value: ParsedCusto
       dob,
       gender: gender as Gender,
       country: countryRaw || null,
-      referralCode: referralCode || null,
+      referrerId: referrer.id,
     },
   };
 }

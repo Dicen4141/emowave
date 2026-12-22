@@ -2228,6 +2228,77 @@ textarea.note-input {
   overflow-wrap: anywhere;
 }
 
+.referrer-select {
+  position: relative;
+}
+
+.referrer-select-trigger,
+.referrer-select-option {
+  width: 100%;
+  justify-content: space-between;
+  gap: 12px;
+  background: var(--bg-soft);
+  color: var(--text);
+  border: 1px solid var(--border);
+  box-shadow: none;
+  font-weight: 500;
+  text-align: left;
+  white-space: normal;
+}
+
+.referrer-select-trigger {
+  padding: 9px 34px 9px 12px;
+  font-size: 14px;
+  background-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8' fill='none'%3E%3Cpath d='M1 1.5 6 6.5l5-5' stroke='%2396a2b8' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 12px center;
+}
+
+.referrer-select-trigger:hover:not(:disabled),
+.referrer-select-option:hover:not(:disabled) {
+  background-color: var(--bg-soft);
+  border-color: var(--border-strong);
+  box-shadow: none;
+}
+
+.referrer-select.is-open .referrer-select-trigger,
+.referrer-select-trigger:focus {
+  outline: none;
+  background-color: var(--bg);
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-ring);
+}
+
+.referrer-select-list {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 6px;
+  max-height: 280px;
+  overflow: auto;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+
+.referrer-select-option {
+  padding: 9px 10px;
+  border-color: transparent;
+  background: transparent;
+  font-size: 14px;
+}
+
+.referrer-select-option.is-selected {
+  background: #3d6b4a55;
+}
+
+.referrer-select-meta {
+  color: var(--faint);
+  font-size: 12px;
+  font-weight: 500;
+  text-align: right;
+  flex-shrink: 0;
+}
+
 @media (max-width: 640px) {
   .form-grid {
     grid-template-columns: 1fr;
@@ -2239,6 +2310,14 @@ textarea.note-input {
 
   .password-row {
     flex-wrap: wrap;
+  }
+
+  .referrer-select-option {
+    flex-wrap: wrap;
+  }
+
+  .referrer-select-meta {
+    text-align: left;
   }
 
   .confirm-grid {
