@@ -7,8 +7,23 @@ import { studioTool, type StudioTool, type StudioToolKind, type StudioLength } f
 // Type-only: lib/autoDeliver pulls in Prisma and Puppeteer, so this must
 // never become a value import or it drags the server bundle into the client.
 import type { AutoDeliverResult } from "@/lib/autoDeliver";
+import {
+  isVisibleWorkspaceAssessment,
+  parseQuantemoOptionValue,
+  quantemoOptionValue,
+  type PendingQuantemoClient,
+  type QuantemoDirectoryUser,
+} from "@/lib/workspaceClients";
 
-type AssessmentSummary = { id: string; clientId: string | null; customerId: string; factCount: number; createdAt: string };
+type AssessmentSummary = {
+  id: string;
+  clientId: string | null;
+  customerId: string;
+  customerEmail?: string | null;
+  quantemoUuid?: string | null;
+  factCount: number;
+  createdAt: string;
+};
 type Source = { sourceReport: string; fieldCount: number };
 type ChatTurn = { role: "user" | "assistant"; text: string };
 type ExtractResult = {
@@ -196,6 +211,12 @@ function WorkspaceView() {
   const searchParams = useSearchParams();
   const deepLinkId = searchParams.get("id") ?? "";
   const [assessments, setAssessments] = useState<AssessmentSummary[]>([]);
+  const [pendingQuantemoClients, setPendingQuantemoClients] = useState<PendingQuantemoClient[]>([]);
+  const [adoptingClient, setAdoptingClient] = useState(false);
+  // Held while a Quantemo-only row is being opened, so the controlled
+  // <select> keeps showing that name instead of snapping back to the
+  // previously selected EmoWave client.
+  const [adoptingOption, setAdoptingOption] = useState("");
   const [selectedId, setSelectedId] = useState(deepLinkId);
 
   const [sources, setSources] = useState<Source[]>([]);
@@ -424,6 +445,30 @@ function WorkspaceView() {
     }
   }
 
+  async function adoptQuantemoClient(quantemoUuid: string) {
+    if (adoptingClient) return;
+    setAdoptingClient(true);
+    setAdoptingOption(quantemoOptionValue(quantemoUuid));
+    setChatError("");
+    try {
+      const res = await fetch("/api/quantemo-clients/adopt", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ quantemoUuid }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.assessmentId) {
+        throw new Error(data.error ?? `Could not open that Quantemo customer (HTTP ${res.status}).`);
+      }
+      await loadAssessments(data.assessmentId);
+    } catch (err) {
+      setChatError(err instanceof Error ? err.message : "Could not open that Quantemo customer.");
+    } finally {
+      setAdoptingClient(false);
+      setAdoptingOption("");
+    }
+  }
+
   function loadAssessments(selectAfter?: string) {
     return fetch("/api/assessments")
       .then(async (res) => {
@@ -431,8 +476,12 @@ function WorkspaceView() {
         return res.json();
       })
       .then((data) => {
-        const list: AssessmentSummary[] = data.assessments ?? [];
+        const directory: QuantemoDirectoryUser[] = Array.isArray(data.quantemoDirectory) ? data.quantemoDirectory : [];
+        const list: AssessmentSummary[] = (data.assessments ?? []).filter((row: AssessmentSummary) =>
+          isVisibleWorkspaceAssessment(row, directory),
+        );
         setAssessments(list);
+        setPendingQuantemoClients(Array.isArray(data.pendingQuantemoClients) ? data.pendingQuantemoClients : []);
         if (selectAfter) setSelectedId(selectAfter);
         else if (!selectedId && list.length > 0) setSelectedId(list[0].id);
       })
@@ -976,8 +1025,8 @@ function WorkspaceView() {
     <div className="container wide">
       <h1>EmoSpace</h1>
       <p className="subtitle" style={{ marginBottom: 18 }}>
-        Everything for one client in one place — pick or create a client below, then upload, chat, and generate reports without leaving
-        this page.
+        Everything for one client in one place — pick a client below, then upload, chat, and generate reports without leaving
+        this page. Registered Quantemo customers appear here automatically.
       </p>
 
       <div className="card">
@@ -989,8 +1038,16 @@ function WorkspaceView() {
               balloon into 3 near-identical rows per repeat client. */}
           <select
             id="client-select"
-            value={selectedGroup ? selectedGroup[0].id : selectedId}
-            onChange={(e) => setSelectedId(e.target.value)}
+            value={adoptingOption || (selectedGroup ? selectedGroup[0].id : selectedId)}
+            disabled={adoptingClient}
+            onChange={(e) => {
+              const quantemoUuid = parseQuantemoOptionValue(e.target.value);
+              if (quantemoUuid) {
+                void adoptQuantemoClient(quantemoUuid);
+                return;
+              }
+              setSelectedId(e.target.value);
+            }}
           >
             <option value="">— Select a client —</option>
             {clientGroups.map((group) => {
@@ -1011,11 +1068,25 @@ function WorkspaceView() {
                 </option>
               );
             })}
+            {pendingQuantemoClients.map((client) => (
+              <option
+                key={client.uuid}
+                value={quantemoOptionValue(client.uuid)}
+                title={`${client.email} — registered on Quantemo, not yet opened in EmoSpace`}
+              >
+                {client.name}
+              </option>
+            ))}
           </select>
           <button className="btn-secondary" onClick={() => setShowNewClient(true)} style={{ whiteSpace: "nowrap" }}>
             + New client
           </button>
         </div>
+        {adoptingClient && (
+          <p className="doc-meta" style={{ marginTop: 10 }}>
+            Opening that Quantemo customer in EmoSpace…
+          </p>
+        )}
         {autoImported > 0 && (
           // Purchases can arrive while staff are mid-task; saying so is the
           // difference between "the list changed" and "someone just bought".
