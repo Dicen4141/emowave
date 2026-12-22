@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { getAdminUser } from "@/lib/adminAuth";
 import { lookupQuantemoUser } from "@/lib/quantemo";
+import { listPendingQuantemoClients } from "@/lib/quantemoRegistered";
 
 export const runtime = "nodejs";
 
@@ -12,6 +13,17 @@ export async function GET() {
     orderBy: { createdAt: "desc" },
     include: { _count: { select: { facts: true } } },
   });
+
+  // Registered Quantemo customers who are not in EmoWave yet. Facts and
+  // Reports ignore this extra field; EmoSpace uses it so staff can pick
+  // someone who signed up but never bought, without adding them by hand.
+  // A Quantemo outage must not hide the EmoWave clients already on file.
+  let pendingQuantemoClients: Awaited<ReturnType<typeof listPendingQuantemoClients>> = [];
+  try {
+    pendingQuantemoClients = await listPendingQuantemoClients();
+  } catch (err) {
+    console.error("Listing registered Quantemo customers failed:", err);
+  }
 
   return NextResponse.json({
     assessments: assessments.map((a) => ({
@@ -26,6 +38,7 @@ export async function GET() {
       factCount: a._count.facts,
       createdAt: a.createdAt,
     })),
+    pendingQuantemoClients,
   });
 }
 

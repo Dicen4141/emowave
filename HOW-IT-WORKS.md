@@ -85,6 +85,13 @@ timer — the pre-deployment stand-in for the webhook.
 This happens in the **Workspace** (`/admin/workspace`), or on the standalone
 Extract page (`/admin/extract`), which does the same thing.
 
+The Workspace **Client** dropdown lists every EmoWave client already on file,
+plus every Quantemo customer who has finished registering (`public.users` is
+written only after the signup OTP). Test accounts are hidden. Picking a
+Quantemo customer who is not in EmoWave yet creates their client record,
+linked to that Quantemo account, so a later PDF upload or purchase lands on
+the same person.
+
 The client is sent three PDFs per person by the vendor, and the app
 auto-detects which is which by reading page 1
 (`lib/extractTemplateFacts.ts:831`):
