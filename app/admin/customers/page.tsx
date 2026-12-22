@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import {
   GENDER_LABEL,
   GENDERS,
@@ -9,6 +9,11 @@ import {
   parseCustomerInput,
   type Gender,
 } from "@/lib/quantemoSignupFields";
+import {
+  referrerClosedLabel,
+  referrerMeta,
+  type QuantemoReferrer,
+} from "@/lib/quantemoReferrers";
 
 type Created = {
   id: string;
@@ -19,6 +24,7 @@ type Created = {
   loginUrl: string;
   referralCode: string;
   referredByCode: string | null;
+  referredByName: string | null;
   role: "free";
   createdAt: string;
   createdBy: string;
@@ -43,8 +49,99 @@ const EMPTY = {
   gender: "" as Gender | "",
   country: "",
   whatsapp: "",
-  referralCode: "",
+  referrerId: "",
 };
+
+function ReferrerSelect({
+  value,
+  referrers,
+  disabled,
+  loading,
+  onChange,
+}: {
+  value: string;
+  referrers: QuantemoReferrer[];
+  disabled: boolean;
+  loading: boolean;
+  onChange: (id: string) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const listId = useId();
+  const selected = referrers.find((row) => String(row.id) === value) ?? null;
+  const closedLabel = loading ? "Loading referrers…" : referrerClosedLabel(selected);
+
+  useEffect(() => {
+    if (!open) return;
+    function onPointer(event: MouseEvent) {
+      if (!rootRef.current?.contains(event.target as Node)) setOpen(false);
+    }
+    function onKey(event: KeyboardEvent) {
+      if (event.key === "Escape") setOpen(false);
+    }
+    document.addEventListener("mousedown", onPointer);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onPointer);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
+
+  function choose(id: string) {
+    onChange(id);
+    setOpen(false);
+  }
+
+  return (
+    <div className={`referrer-select${open ? " is-open" : ""}`} ref={rootRef}>
+      <button
+        type="button"
+        className="referrer-select-trigger"
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        aria-controls={listId}
+        disabled={disabled || loading}
+        onClick={() => setOpen((current) => !current)}
+      >
+        <span>{closedLabel}</span>
+      </button>
+      {open && (
+        <ul className="referrer-select-list" id={listId} role="listbox" aria-label="Referred by">
+          <li role="presentation">
+            <button
+              type="button"
+              role="option"
+              aria-selected={value === ""}
+              className={`referrer-select-option${value === "" ? " is-selected" : ""}`}
+              onClick={() => choose("")}
+            >
+              <span>No referrer</span>
+              <span className="referrer-select-meta">Quantemo assigns the usual upline</span>
+            </button>
+          </li>
+          {referrers.map((referrer) => {
+            const id = String(referrer.id);
+            const selectedOption = value === id;
+            return (
+              <li key={referrer.id} role="presentation">
+                <button
+                  type="button"
+                  role="option"
+                  aria-selected={selectedOption}
+                  className={`referrer-select-option${selectedOption ? " is-selected" : ""}`}
+                  onClick={() => choose(id)}
+                >
+                  <span>{referrer.name}</span>
+                  <span className="referrer-select-meta">{referrerMeta(referrer)}</span>
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </div>
+  );
+}
 
 export default function AddCustomerPage() {
   const [form, setForm] = useState(EMPTY);
@@ -60,6 +157,10 @@ export default function AddCustomerPage() {
   const [recent, setRecent] = useState<Listed[]>([]);
   const [listWarning, setListWarning] = useState("");
   const [listLoading, setListLoading] = useState(true);
+
+  const [referrers, setReferrers] = useState<QuantemoReferrer[]>([]);
+  const [referrersLoading, setReferrersLoading] = useState(true);
+  const [referrersWarning, setReferrersWarning] = useState("");
 
   // Country names come from Intl, whose default locale differs between the
   // server render and the browser. Filling the list after mount keeps the
@@ -93,6 +194,30 @@ export default function AddCustomerPage() {
     };
   }, []);
 
+  useEffect(() => {
+    let active = true;
+    fetch("/api/quantemo-referrers")
+      .then(async (res) => {
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error ?? "Could not load referrers.");
+        return data as { referrers?: QuantemoReferrer[] };
+      })
+      .then((data) => {
+        if (!active) return;
+        setReferrers(data.referrers ?? []);
+        setReferrersWarning("");
+      })
+      .catch((err: Error) => {
+        if (active) setReferrersWarning(err.message);
+      })
+      .finally(() => {
+        if (active) setReferrersLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
   function update(key: keyof typeof EMPTY, value: string) {
     setForm((prev) => ({ ...prev, [key]: value }));
   }
@@ -119,7 +244,17 @@ export default function AddCustomerPage() {
       const res = await fetch("/api/quantemo-customers", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(form),
+        body: JSON.stringify({
+          firstName: form.firstName,
+          lastName: form.lastName,
+          email: form.email,
+          password: form.password,
+          dob: form.dob,
+          gender: form.gender,
+          country: form.country,
+          whatsapp: form.whatsapp,
+          referrerId: form.referrerId,
+        }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
@@ -182,9 +317,9 @@ export default function AddCustomerPage() {
           </div>
           <p className="field-hint" style={{ marginTop: 12 }}>
             Customer role is free, not admin.
-            {created.referredByCode
-              ? ` Referral ${created.referredByCode} was applied. Their own code is ${created.referralCode}.`
-              : ` No referral code was entered, so Quantemo assigned the usual upline. Their own code is ${created.referralCode}.`}
+            {created.referredByName
+              ? ` Referred by ${created.referredByName}. Their own code is ${created.referralCode}.`
+              : ` No referrer was chosen, so Quantemo assigned the usual upline. Their own code is ${created.referralCode}.`}
           </p>
           {created.warning && <p className="error">{created.warning}</p>}
           <button type="button" className="btn-secondary" style={{ marginTop: 12 }} onClick={() => setCreated(null)}>
@@ -306,21 +441,24 @@ export default function AddCustomerPage() {
               disabled={submitting}
             />
           </label>
-          <label className="stack-field span-2">
-            Referral code <span className="field-opt">optional</span>
-            <input
-              value={form.referralCode}
-              onChange={(e) => update("referralCode", e.target.value)}
-              maxLength={20}
-              autoComplete="off"
-              spellCheck={false}
+          <div className="stack-field span-2">
+            Referred by <span className="field-opt">optional</span>
+            <ReferrerSelect
+              value={form.referrerId}
+              referrers={referrers}
               disabled={submitting}
+              loading={referrersLoading}
+              onChange={(id) => update("referrerId", id)}
             />
             <span className="field-hint">
-              Leave blank and Quantemo assigns the usual coach. A code that doesn&apos;t match a member is rejected, so a
-              typo isn&apos;t saved as someone else&apos;s downline.
+              Choose the coach, master or grandmaster this customer belongs to, or &quot;No referrer&quot;.
             </span>
-          </label>
+            {referrersWarning && (
+              <span className="error" role="alert">
+                {referrersWarning} You can still create the customer with No referrer.
+              </span>
+            )}
+          </div>
         </div>
 
         {error && (
