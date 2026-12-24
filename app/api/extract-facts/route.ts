@@ -6,6 +6,7 @@ import { EXTRACTIONS_DIR } from "@/lib/saveText";
 import { prisma } from "@/lib/db";
 import { saveEnhancedContent, refreshFallbackTopAttributes } from "@/lib/saveEnhancedContent";
 import { getAdminUser } from "@/lib/adminAuth";
+import { assessUploadCompleteness, inspectUploadPdf } from "@/lib/uploadCompleteness";
 
 // Groups a label like "Public Self - full" under section "Public Self".
 // Labels with no " - " (e.g. "9 Points Type summary") are their own section.
@@ -58,6 +59,31 @@ export async function POST(req: Request) {
 
     const bytes = Buffer.from(await file.arrayBuffer());
 
+    // Page count, extractable text, and template are deterministic PDF
+    // properties. Checking them first lets a cover-only or blank file be
+    // refused before the existing extractor (and its own model calls) run.
+    let pdfStats: Awaited<ReturnType<typeof inspectUploadPdf>>;
+    try {
+      pdfStats = await inspectUploadPdf(bytes);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : "Unknown error";
+      return NextResponse.json({ error: message }, { status: 422 });
+    }
+    const preCheck = assessUploadCompleteness({ fileName: file.name, stats: pdfStats, fields: null });
+    if (pdfStats.template && !preCheck.complete) {
+      return NextResponse.json(
+        {
+          error: preCheck.message,
+          incomplete: true,
+          template: preCheck.template,
+          fieldsFound: preCheck.fieldsFound,
+          fieldsExpected: preCheck.fieldsExpected,
+          missingParts: preCheck.missingParts,
+        },
+        { status: 422 },
+      );
+    }
+
     let result: Awaited<ReturnType<typeof extractTemplateFacts>>;
     try {
       result = await extractTemplateFacts(bytes);
@@ -85,6 +111,29 @@ export async function POST(req: Request) {
 
     await mkdir(EXTRACTIONS_DIR, { recursive: true });
     await writeFile(textPath, lines.join("\r\n"), "utf8");
+
+    // Field counts and required sections come from the extraction that just
+    // ran. A thin file is reported back to the admin and is not saved, so it
+    // cannot create a 0-fact round or silently look like a successful upload.
+    const postCheck = assessUploadCompleteness({
+      fileName: file.name,
+      stats: { ...pdfStats, template: (result.template as typeof pdfStats.template) ?? pdfStats.template },
+      fields: result.fields,
+    });
+    if (!postCheck.complete) {
+      return NextResponse.json(
+        {
+          error: postCheck.message,
+          incomplete: true,
+          template: result.template,
+          fieldsFound: postCheck.fieldsFound,
+          fieldsExpected: postCheck.fieldsExpected,
+          missingParts: postCheck.missingParts,
+          missingFields: notFound.map((f) => f.label),
+        },
+        { status: 422 },
+      );
+    }
 
     // Still no real customer/order system — but we can now do better than
     // "one Assessment per upload": if the PDF's own page 1 names the client

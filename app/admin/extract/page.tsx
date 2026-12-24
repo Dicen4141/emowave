@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { EXTRACT_UPLOAD_TIMEOUT_MS, extractUploadTimeoutMessage, isAbortError } from "@/lib/uploadTimeout";
 
 type Fact = { label: string; text: string | null };
 type ExtractResult = {
@@ -58,25 +59,35 @@ export default function ExtractPage() {
     // rest of the batch joins whatever that first file just created.
     const collected: ExtractResult[] = [];
     let remainingForcesNewRound = newRound;
-    for (const file of files) {
-      const formData = new FormData();
-      formData.append("pdf", file);
-      formData.append("newRound", String(remainingForcesNewRound));
-      remainingForcesNewRound = false;
-      try {
-        const res = await fetch("/api/extract-facts", { method: "POST", body: formData });
-        const data = await res.json();
-        collected.push({ fileName: file.name, ok: res.ok, ...data });
-      } catch (e) {
-        collected.push({ fileName: file.name, ok: false, error: e instanceof Error ? e.message : "Network error." });
+    try {
+      for (const file of files) {
+        const formData = new FormData();
+        formData.append("pdf", file);
+        formData.append("newRound", String(remainingForcesNewRound));
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), EXTRACT_UPLOAD_TIMEOUT_MS);
+        try {
+          const res = await fetch("/api/extract-facts", { method: "POST", body: formData, signal: controller.signal });
+          const data = await res.json();
+          collected.push({ fileName: file.name, ok: res.ok, ...data });
+          if (res.ok) remainingForcesNewRound = false;
+        } catch (e) {
+          collected.push({
+            fileName: file.name,
+            ok: false,
+            error: isAbortError(e) ? extractUploadTimeoutMessage() : e instanceof Error ? e.message : "Network error.",
+          });
+        } finally {
+          clearTimeout(timer);
+        }
+        setResults([...collected]);
+        setProgress((p) => (p ? { done: p.done + 1, total: p.total } : null));
       }
-      setResults([...collected]);
-      setProgress((p) => (p ? { done: p.done + 1, total: p.total } : null));
+      if (collected.length > 0 && collected.every((r) => r.ok)) setNewRound(false);
+    } finally {
+      setLoading(false);
+      setProgress(null);
     }
-
-    setLoading(false);
-    setProgress(null);
-    setNewRound(false);
   }
 
   return (
