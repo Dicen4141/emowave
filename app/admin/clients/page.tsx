@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { UNLINKED_CLIENT_MESSAGE, formatRmPrice } from "@/lib/staffReportCatalog";
 
 type EmowaveBuyerSummary = {
   buyerId: number;
@@ -33,6 +34,19 @@ type ClientRow = {
 
 type Filter = "all" | "unlinked" | "empty";
 
+type StaffProduct = {
+  sku: string;
+  label: string;
+  name: string;
+  priceRm: number;
+  available: boolean;
+};
+
+type RecordTarget = {
+  client: ClientRow;
+  round: Round;
+};
+
 export default function ClientsPage() {
   const [clients, setClients] = useState<ClientRow[]>([]);
   const [loading, setLoading] = useState(true);
@@ -44,6 +58,17 @@ export default function ClientsPage() {
   const [ordersLoading, setOrdersLoading] = useState(true);
   const [ordersError, setOrdersError] = useState("");
   const [importingBuyerId, setImportingBuyerId] = useState<number | null>(null);
+
+  const [recordTarget, setRecordTarget] = useState<RecordTarget | null>(null);
+  const [products, setProducts] = useState<StaffProduct[]>([]);
+  const [productsError, setProductsError] = useState("");
+  const [productsLoading, setProductsLoading] = useState(false);
+  const [pickedSku, setPickedSku] = useState("");
+  const [confirming, setConfirming] = useState(false);
+  const [recording, setRecording] = useState(false);
+  const [recordError, setRecordError] = useState("");
+  const [recordOk, setRecordOk] = useState("");
+  const [requestId, setRequestId] = useState("");
 
   function loadClients() {
     fetch("/api/clients")
@@ -107,6 +132,67 @@ export default function ClientsPage() {
   });
 
   const linkedCount = clients.filter((c) => c.linked).length;
+  const picked = products.find((p) => p.sku === pickedSku) ?? null;
+
+  function openRecord(client: ClientRow, round: Round) {
+    if (!client.linked) return;
+    setRecordTarget({ client, round });
+    setPickedSku("");
+    setConfirming(false);
+    setRecording(false);
+    setRecordError("");
+    setRecordOk("");
+    setRequestId(crypto.randomUUID());
+    setProductsLoading(true);
+    setProductsError("");
+    fetch("/api/staff-reports")
+      .then(async (res) => {
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error ?? `Could not load report prices (HTTP ${res.status}).`);
+        return data;
+      })
+      .then((data) => setProducts(data.products ?? []))
+      .catch((err) => setProductsError(err instanceof Error ? err.message : "Could not load report prices."))
+      .finally(() => setProductsLoading(false));
+  }
+
+  function closeRecord() {
+    if (recording) return;
+    setRecordTarget(null);
+    setConfirming(false);
+    setRecordError("");
+  }
+
+  async function submitRecord() {
+    if (!recordTarget || !picked || recording) return;
+    setRecording(true);
+    setRecordError("");
+    try {
+      const res = await fetch("/api/staff-reports", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          assessmentId: recordTarget.round.id,
+          sku: picked.sku,
+          requestId,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error ?? "Recording the report failed.");
+      setRecordOk(
+        data.alreadyRecorded
+          ? `${picked.label} is already recorded for ${recordTarget.client.name} at ${formatRmPrice(picked.priceRm)}.`
+          : `${picked.label} recorded for ${recordTarget.client.name} at ${formatRmPrice(picked.priceRm)}. Send to Quantemo can now deliver it.`,
+      );
+      setConfirming(false);
+      loadOrders();
+      loadClients();
+    } catch (err) {
+      setRecordError(err instanceof Error ? err.message : "Recording the report failed.");
+    } finally {
+      setRecording(false);
+    }
+  }
 
   return (
     <div className="container wide">
@@ -231,13 +317,117 @@ export default function ClientsPage() {
                   )}
                 </div>
               </div>
-              <a className="btn-secondary round-open" href={`/admin/workspace?id=${r.id}`}>
-                Open
-              </a>
+              <div className="round-actions">
+                {c.linked ? (
+                  <button className="btn-secondary round-open" type="button" onClick={() => openRecord(c, r)}>
+                    Record report
+                  </button>
+                ) : (
+                  <button
+                    className="btn-secondary round-open"
+                    type="button"
+                    disabled
+                    title={UNLINKED_CLIENT_MESSAGE}
+                  >
+                    Record report
+                  </button>
+                )}
+                <a className="btn-secondary round-open" href={`/admin/workspace?id=${r.id}`}>
+                  Open
+                </a>
+              </div>
             </div>
           ))}
+          {!c.linked && c.rounds.length > 0 && (
+            <p className="doc-meta" style={{ marginTop: 8, marginBottom: 0 }}>
+              {UNLINKED_CLIENT_MESSAGE}
+            </p>
+          )}
         </div>
       ))}
+
+      {recordTarget && (
+        <div className="modal-overlay" onClick={closeRecord} role="presentation">
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="card modal modal-confirm"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="record-report-title"
+          >
+            <div className="modal-head">
+              <h3 id="record-report-title">{confirming ? "Confirm this report" : "Record report"}</h3>
+            </div>
+            {!confirming && (
+              <>
+                <p className="confirm-body">
+                  Record a report for {recordTarget.client.name} on round #{recordTarget.round.id}. The order is
+                  charged at the full Quantemo price, then paid from credits added for this recording, so the
+                  client&apos;s balance stays the same.
+                </p>
+                {productsLoading && <p className="empty">Loading prices…</p>}
+                {productsError && <p className="error">⚠ {productsError}</p>}
+                {!productsLoading && !productsError && (
+                  <div className="record-report-types">
+                    {products.map((p) => (
+                      <button
+                        key={p.sku}
+                        type="button"
+                        className="gen-option"
+                        aria-pressed={pickedSku === p.sku}
+                        disabled={!p.available}
+                        onClick={() => setPickedSku(p.sku)}
+                      >
+                        {p.label} · {p.available ? formatRmPrice(p.priceRm) : "unavailable"}
+                      </button>
+                    ))}
+                  </div>
+                )}
+                {recordError && (
+                  <p className="error" role="alert">
+                    ⚠ {recordError}
+                  </p>
+                )}
+                {recordOk && <p className="doc-meta">{recordOk}</p>}
+                <div className="modal-actions">
+                  <button className="btn-secondary" type="button" onClick={closeRecord}>
+                    {recordOk ? "Close" : "Cancel"}
+                  </button>
+                  {!recordOk && (
+                    <button type="button" disabled={!picked?.available} onClick={() => setConfirming(true)}>
+                      Continue
+                    </button>
+                  )}
+                </div>
+              </>
+            )}
+            {confirming && picked && (
+              <>
+                <p className="confirm-body">
+                  Record {picked.label} for {recordTarget.client.name} at {formatRmPrice(picked.priceRm)}?
+                </p>
+                <p className="confirm-body">
+                  Quantemo will show this as a paid order at the full price. The client&apos;s credit balance ends
+                  the same as before.
+                </p>
+                {recordError && (
+                  <p className="error" role="alert">
+                    ⚠ {recordError}
+                  </p>
+                )}
+                <div className="modal-actions">
+                  <button className="btn-secondary" type="button" disabled={recording} onClick={() => setConfirming(false)}>
+                    Back
+                  </button>
+                  <button type="button" disabled={recording} onClick={() => void submitRecord()}>
+                    {recording ? "Recording…" : "Record report"}
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -2137,6 +2137,20 @@ textarea.note-input {
   font-size: 12.5px;
 }
 
+.round-actions {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex: 0 0 auto;
+}
+
+.record-report-types {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 12px 0 4px;
+}
+
 .tag {
   display: inline-block;
   padding: 1px 8px;
