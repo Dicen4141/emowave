@@ -187,7 +187,9 @@ export async function generateTraitPhrase(word: string, context: string): Promis
  * call fails, so the section is omitted rather than showing invented data.
  */
 export async function readNoteBalanceChart(imageDataUri: string): Promise<number[] | null> {
-  const base64 = imageDataUri.replace(/^data:image\/\w+;base64,/, "");
+  const mimeMatch = /^data:(image\/[a-zA-Z0-9.+-]+);base64,/i.exec(imageDataUri);
+  const mimeType = mimeMatch?.[1]?.toLowerCase() === "image/jpg" ? "image/jpeg" : (mimeMatch?.[1] ?? "image/png");
+  const base64 = imageDataUri.replace(/^data:image\/[a-zA-Z0-9.+-]+;base64,/i, "");
   const schema = {
     type: Type.OBJECT,
     properties: {
@@ -212,7 +214,7 @@ export async function readNoteBalanceChart(imageDataUri: string): Promise<number
       contents: [
         {
           role: "user",
-          parts: [{ inlineData: { mimeType: "image/png", data: base64 } }, { text: prompt }],
+          parts: [{ inlineData: { mimeType, data: base64 } }, { text: prompt }],
         },
       ],
       config: { responseMimeType: "application/json", responseSchema: schema },

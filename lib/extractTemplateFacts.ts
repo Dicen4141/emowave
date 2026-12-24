@@ -1,6 +1,7 @@
 import * as pdfjsLib from "pdfjs-dist/legacy/build/pdf.mjs";
 import { deflateSync } from "node:zlib";
 import { paraphraseFacts, readNoteBalanceChart, generateTraitPhrase } from "./paraphrase";
+import { formatNoteBalanceValues } from "./noteBalance";
 
 export type Fact = { label: string; text: string | null };
 
@@ -202,8 +203,6 @@ function sliceBetween(text: string, startPat: RegExp, endPats: RegExp[], occurre
 }
 
 const STRESS_TYPES = ["Low stress", "Logical stress", "Cumulative stress", "Emotional stress", "High stress", "Very High stress"];
-
-const NOTE_SCALE_ORDER = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
 
 function escapeRe(s: string) {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -925,8 +924,7 @@ export async function extractEmotionalNotesFacts(pdfBytes: Buffer | Uint8Array):
       console.error(`Note Balance chart: image found on page ${lrBrainPage} but Gemini Vision could not read it.`);
       fields.push({ label: "Note Balance - values", text: null });
     } else {
-      const pairs = NOTE_SCALE_ORDER.map((code, i) => `${String(i + 1).padStart(2, "0")}. ${code}=${values[i]}`).join(", ");
-      fields.push({ label: "Note Balance - values", text: pairs });
+      fields.push({ label: "Note Balance - values", text: formatNoteBalanceValues(values) });
     }
   }
 
