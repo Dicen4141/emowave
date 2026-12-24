@@ -15,6 +15,7 @@ import {
   type QuantemoDirectoryUser,
 } from "@/lib/workspaceClients";
 import { EXTRACT_UPLOAD_TIMEOUT_MS, extractUploadTimeoutMessage, isAbortError } from "@/lib/uploadTimeout";
+import { visibleCouldNotExtractFields } from "@/lib/noteBalance";
 
 type AssessmentSummary = {
   id: string;
@@ -1589,7 +1590,12 @@ function WorkspaceView() {
             </label>
             {uploadResults.length > 0 && !uploading && (
               <div style={{ marginTop: 14 }}>
-                {uploadResults.map((r, i) => (
+                {uploadResults.map((r, i) => {
+                  const visibleMissing = visibleCouldNotExtractFields(r.missingFields ?? [], {
+                    promptShown: needsNoteBalanceScreenshot,
+                    screenshotSaved,
+                  });
+                  return (
                   <div key={i} style={{ marginBottom: 6 }}>
                     <p className="doc-meta" style={{ margin: 0, color: r.ok ? "var(--success)" : "var(--danger)" }}>
                       {r.ok
@@ -1599,10 +1605,13 @@ function WorkspaceView() {
                     {/* A field the extractor recognizes but couldn't read (e.g. the Note
                         Balance chart image failing) used to only show up in a server log
                         or the saved .txt file — surfaced here instead, right where the
-                        upload happened, so it's not discovered weeks later on the report. */}
-                    {r.ok && r.missingFields && r.missingFields.length > 0 && (
+                        upload happened, so it's not discovered weeks later on the report.
+                        When the print-screen prompt is showing, or after that image has
+                        filled the 12 values, the Note Balance entry is omitted so the
+                        admin sees only the new message. Other missing fields still show. */}
+                    {r.ok && visibleMissing.length > 0 && (
                       <p className="doc-meta" style={{ margin: "2px 0 0", color: "var(--warning, #d9832b)" }}>
-                        ⚠ Could not extract: {r.missingFields.join(", ")}
+                        ⚠ Could not extract: {visibleMissing.join(", ")}
                       </p>
                     )}
                     {/* This file didn't actually belong to the client that was
@@ -1616,7 +1625,8 @@ function WorkspaceView() {
                       </p>
                     )}
                   </div>
-                ))}
+                  );
+                })}
               </div>
             )}
             {needsNoteBalanceScreenshot && selectedId && !uploading && (

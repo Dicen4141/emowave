@@ -8,6 +8,7 @@ import {
   isAllowedNoteBalanceScreenshot,
   isCompleteNoteBalanceValues,
   needsNoteBalanceScreenshot,
+  visibleCouldNotExtractFields,
   noteBalanceValuesFromStored,
   parseNoteBalancePairs,
   screenshotMimeType,
@@ -96,6 +97,26 @@ describe("needsNoteBalanceScreenshot", () => {
       }),
       false,
     );
+  });
+});
+
+describe("visibleCouldNotExtractFields", () => {
+  const missing = ["Note Balance - values", "9 Points Type summary"];
+
+  it("hides only the Note Balance entry while the print-screen prompt is shown", () => {
+    assert.deepEqual(visibleCouldNotExtractFields(missing, { promptShown: true, screenshotSaved: false }), [
+      "9 Points Type summary",
+    ]);
+  });
+
+  it("hides the Note Balance entry after the print screen values are saved", () => {
+    assert.deepEqual(visibleCouldNotExtractFields(missing, { promptShown: false, screenshotSaved: true }), [
+      "9 Points Type summary",
+    ]);
+  });
+
+  it("keeps the old Note Balance warning when the new prompt is not shown", () => {
+    assert.deepEqual(visibleCouldNotExtractFields(missing, { promptShown: false, screenshotSaved: false }), missing);
   });
 });
 

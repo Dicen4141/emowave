@@ -59,6 +59,19 @@ export function needsNoteBalanceScreenshot(opts: {
   return opts.hasEmotionalNotes && !opts.noteBalanceComplete && !opts.hasPastExperiences;
 }
 
+/**
+ * The old "Could not extract: Note Balance - values" line is redundant once
+ * EmoSpace is asking for a print screen, and it is stale after that print
+ * screen has filled the 12 values. Other missing fields still show.
+ */
+export function visibleCouldNotExtractFields(
+  missingFields: string[],
+  opts: { promptShown: boolean; screenshotSaved: boolean },
+): string[] {
+  if (!opts.promptShown && !opts.screenshotSaved) return missingFields;
+  return missingFields.filter((label) => label !== NOTE_BALANCE_LABEL);
+}
+
 export function imageMimeFromDataUri(dataUri: string): string {
   const match = /^data:(image\/[a-zA-Z0-9.+-]+);base64,/i.exec(dataUri);
   const mime = match?.[1]?.toLowerCase() ?? "image/png";
