@@ -133,6 +133,13 @@ function foundCount(fields: ExtractedField[]): number {
   return fields.filter((f) => !!f.text).length;
 }
 
+export function adminReportTypeName(template: ReportTemplate | null): string {
+  if (template === "Aquera Mind Report") return "Mind Report";
+  if (template === "Emotional Notes") return "Emotional Notes";
+  if (template === "iEmoWave Full") return "iEmoWave Full";
+  return "Report";
+}
+
 export function incompleteUploadMessage(opts: {
   fileName: string;
   template: ReportTemplate | null;
@@ -141,14 +148,7 @@ export function incompleteUploadMessage(opts: {
   missingParts: string[];
   reasons: string[];
 }): string {
-  const kind = opts.template ?? "this report";
-  const missing = opts.missingParts.length > 0 ? ` Missing: ${opts.missingParts.join(", ")}.` : "";
-  const extra = opts.reasons.length > 0 ? ` ${opts.reasons.join(" ")}` : "";
-  return (
-    `${opts.fileName} looks incomplete for ${kind}. ` +
-    `Found ${opts.fieldsFound} of ${opts.fieldsExpected} expected fields.${missing}${extra} ` +
-    `Please upload a clearer file. This file was not saved. You can re-upload a corrected file into the same round.`
-  );
+  return `${adminReportTypeName(opts.template)} incomplete — please upload a clearer file. The corrected file goes into the same round.`;
 }
 
 export function assessUploadCompleteness(opts: {

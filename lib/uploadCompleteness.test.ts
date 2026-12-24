@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
-import { assessUploadCompleteness, detectReportTemplate, type ExtractedField } from "./uploadCompleteness.ts";
+import { adminReportTypeName, assessUploadCompleteness, detectReportTemplate, type ExtractedField } from "./uploadCompleteness.ts";
 
 function fields(pairs: [string, string | null][]): ExtractedField[] {
   return pairs.map(([label, text]) => ({ label, text }));
@@ -43,6 +43,14 @@ function mindReportFields(found: boolean): ExtractedField[] {
   return labels.map((label) => ({ label, text: found ? "value" : null }));
 }
 
+describe("adminReportTypeName", () => {
+  it("uses the names admins already know", () => {
+    assert.equal(adminReportTypeName("Aquera Mind Report"), "Mind Report");
+    assert.equal(adminReportTypeName("Emotional Notes"), "Emotional Notes");
+    assert.equal(adminReportTypeName("iEmoWave Full"), "iEmoWave Full");
+  });
+});
+
 describe("detectReportTemplate", () => {
   it("recognises the three vendor layouts from page 1", () => {
     assert.equal(detectReportTemplate("Mind Report Name Date: Ali Alqahtania 2026-07-29"), "Aquera Mind Report");
@@ -71,11 +79,11 @@ describe("assessUploadCompleteness", () => {
     });
     assert.equal(result.complete, false);
     assert.equal(result.fieldsFound, 0);
-    assert.match(result.message, /macson-mind\.pdf/);
-    assert.match(result.message, /Aquera Mind Report/);
-    assert.match(result.message, /0 of 30/);
-    assert.match(result.message, /upload a clearer file/i);
-    assert.match(result.message, /same round/);
+    assert.equal(
+      result.message,
+      "Mind Report incomplete — please upload a clearer file. The corrected file goes into the same round.",
+    );
+    assert.doesNotMatch(result.message, /0 of 30|not saved|enough pages|readable text|Missing:/i);
   });
 
   it("rejects a cover-only Mind Report before any fields are read", () => {
@@ -87,6 +95,10 @@ describe("assessUploadCompleteness", () => {
     assert.equal(result.complete, false);
     assert.ok(result.missingParts.includes("enough pages"));
     assert.ok(result.missingParts.includes("readable text"));
+    assert.equal(
+      result.message,
+      "Mind Report incomplete — please upload a clearer file. The corrected file goes into the same round.",
+    );
   });
 
   it("accepts a shorter Emotional Notes export that still has the core sections", () => {
