@@ -40,6 +40,8 @@ type ExtractResult = {
   fieldsFound?: number;
   fieldsExpected?: number;
   missingParts?: string[];
+  needsNoteBalanceScreenshot?: boolean;
+  noteBalanceComplete?: boolean;
 };
 
 // Finance is deliberately absent: the Financial Wealth Management report
@@ -238,6 +240,14 @@ function WorkspaceView() {
   const [uploading, setUploading] = useState(false);
   const [uploadProgress, setUploadProgress] = useState<{ done: number; total: number } | null>(null);
   const [uploadResults, setUploadResults] = useState<ExtractResult[]>([]);
+  // Shown only when this round's Emotional Notes PDF did not yield all 12
+  // Note Balance values. The print screen is optional and never starts a
+  // new round — it fills the same Journey Overview store the PDF path uses.
+  const [needsNoteBalanceScreenshot, setNeedsNoteBalanceScreenshot] = useState(false);
+  const [screenshotFile, setScreenshotFile] = useState<File | null>(null);
+  const [screenshotUploading, setScreenshotUploading] = useState(false);
+  const [screenshotError, setScreenshotError] = useState("");
+  const [screenshotSaved, setScreenshotSaved] = useState(false);
   // Off by default — an upload for an existing client normally corrects
   // their current round (fixing a bad extraction shouldn't fork history).
   // Staff check this only when the upload is genuinely a new round (e.g. a
@@ -510,7 +520,10 @@ function WorkspaceView() {
         if (!res.ok) throw new Error(`Failed to load sources (HTTP ${res.status}) — try again, or reload the page.`);
         return res.json();
       })
-      .then((data) => setSources(data.sources ?? []))
+      .then((data) => {
+        setSources(data.sources ?? []);
+        setNeedsNoteBalanceScreenshot(!!data.needsNoteBalanceScreenshot);
+      })
       .catch((err) => setSourcesError(err instanceof Error ? err.message : "Failed to load sources."))
       .finally(() => setLoadingSources(false));
   }
@@ -520,6 +533,10 @@ function WorkspaceView() {
     setChatError("");
     setCopyFrom("");
     setCopyError("");
+    setNeedsNoteBalanceScreenshot(false);
+    setScreenshotFile(null);
+    setScreenshotError("");
+    setScreenshotSaved(false);
     if (selectedId) loadSources(selectedId);
     else setSources([]);
   }, [selectedId]);
@@ -618,7 +635,11 @@ function WorkspaceView() {
       }
 
       await loadAssessments(lastAssessmentId ?? selectedId);
-      if (lastAssessmentId) loadSources(lastAssessmentId);
+      const roundId = lastAssessmentId ?? selectedId;
+      if (roundId) loadSources(roundId);
+      const lastOk = [...collected].reverse().find((r) => r.ok);
+      if (lastOk?.needsNoteBalanceScreenshot) setNeedsNoteBalanceScreenshot(true);
+      else if (lastOk && lastOk.needsNoteBalanceScreenshot === false) setNeedsNoteBalanceScreenshot(false);
 
       // The batch is extracted — now send whatever this round's customer paid
       // for, without anyone clicking Deliver. Runs here rather than inside
@@ -627,6 +648,8 @@ function WorkspaceView() {
       //
       // Only for a round that actually took data. A batch where every file
       // failed changed nothing, so there's nothing new to send.
+      // If Note Balance is still missing, auto-deliver will hold the round
+      // until the print screen fills those values.
       const target = lastAssessmentId ?? selectedId;
       if (target && collected.some((r) => r.ok)) await runAutoDeliver(target);
 
@@ -639,6 +662,39 @@ function WorkspaceView() {
     } finally {
       setUploading(false);
       setUploadProgress(null);
+    }
+  }
+
+  // Reads a print screen of the full Note Balance chart and saves the 12
+  // values onto the round already open. This never sends newRound, so it
+  // cannot create a second assessment for the same client.
+  async function handleNoteBalanceScreenshot() {
+    if (!screenshotFile || !selectedId) return;
+    setScreenshotUploading(true);
+    setScreenshotError("");
+    setScreenshotSaved(false);
+    const formData = new FormData();
+    formData.append("image", screenshotFile);
+    formData.append("targetAssessmentId", selectedId);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), EXTRACT_UPLOAD_TIMEOUT_MS);
+    try {
+      const res = await fetch("/api/note-balance-screenshot", { method: "POST", body: formData, signal: controller.signal });
+      const data = await res.json();
+      if (!res.ok) {
+        setScreenshotError(data.error ?? "Could not read Note Balance from that image.");
+        return;
+      }
+      setScreenshotSaved(true);
+      setScreenshotFile(null);
+      setNeedsNoteBalanceScreenshot(!!data.needsNoteBalanceScreenshot);
+      loadSources(selectedId);
+      await runAutoDeliver(selectedId);
+    } catch (e) {
+      setScreenshotError(isAbortError(e) ? extractUploadTimeoutMessage() : e instanceof Error ? e.message : "Network error.");
+    } finally {
+      clearTimeout(timer);
+      setScreenshotUploading(false);
     }
   }
 
@@ -1156,6 +1212,11 @@ function WorkspaceView() {
           <button className="btn-secondary" style={{ width: "100%", marginBottom: 12 }} onClick={() => setShowExtractModal(true)}>
             + Add source
           </button>
+          {selectedId && needsNoteBalanceScreenshot && (
+            <p className="doc-meta" style={{ marginTop: -4, marginBottom: 12, color: "var(--warning, #d9832b)" }}>
+              Note Balance is incomplete. Open Add source and upload a print screen of the full chart.
+            </p>
+          )}
           {!selectedId && <p className="empty">Add a source above to create a new client, or select one from the dropdown.</p>}
           {selectedId && loadingSources && <p className="empty">Loading…</p>}
           {selectedId && !loadingSources && sourcesError && (
@@ -1557,6 +1618,40 @@ function WorkspaceView() {
                   </div>
                 ))}
               </div>
+            )}
+            {needsNoteBalanceScreenshot && selectedId && !uploading && (
+              <div className="note-balance-prompt">
+                <p className="note-balance-prompt-title">Note Balance chart is incomplete</p>
+                <p className="doc-meta" style={{ margin: "0 0 10px" }}>
+                  The Emotional Notes PDF did not include a full Note Balance chart, so the 12 note values could not be
+                  read. Upload a print screen of the full chart, showing every note from C through B. The values are
+                  saved on this same round and used for the Journey Overview.
+                </p>
+                <div className="uploader">
+                  <input
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp,image/gif"
+                    onChange={(e) => {
+                      setScreenshotFile(e.target.files?.[0] ?? null);
+                      setScreenshotError("");
+                      setScreenshotSaved(false);
+                    }}
+                  />
+                  <button onClick={handleNoteBalanceScreenshot} disabled={!screenshotFile || screenshotUploading}>
+                    {screenshotUploading ? "Reading chart…" : "Read Note Balance"}
+                  </button>
+                </div>
+                {screenshotError && (
+                  <p className="doc-meta" style={{ margin: "8px 0 0", color: "var(--danger)" }}>
+                    ⚠ {screenshotError}
+                  </p>
+                )}
+              </div>
+            )}
+            {screenshotSaved && !needsNoteBalanceScreenshot && (
+              <p className="doc-meta" style={{ marginTop: 12, color: "var(--success)" }}>
+                ✓ Note Balance values saved to this round. Journey Overview can use them.
+              </p>
             )}
             {autoDeliverBanner()}
           </div>

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { loadAssessmentForAi, listSources } from "@/lib/clientData";
+import { loadNoteBalanceRoundStatus } from "@/lib/noteBalanceStatus";
 
 export const runtime = "nodejs";
 
@@ -58,10 +59,14 @@ export async function GET(_req: Request, { params }: { params: Promise<{ assessm
     console.error("Studio list unavailable for assessment", assessmentId, err);
   }
 
+  const noteBalanceStatus = await loadNoteBalanceRoundStatus(id);
+
   return NextResponse.json({
     customerName: assessment.customerId,
     sources: listSources(assessment),
     generated,
     notes,
+    needsNoteBalanceScreenshot: noteBalanceStatus.needsNoteBalanceScreenshot,
+    noteBalanceComplete: noteBalanceStatus.noteBalanceComplete,
   });
 }

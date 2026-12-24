@@ -7,6 +7,7 @@ import { prisma } from "@/lib/db";
 import { saveEnhancedContent, refreshFallbackTopAttributes } from "@/lib/saveEnhancedContent";
 import { getAdminUser } from "@/lib/adminAuth";
 import { assessUploadCompleteness, inspectUploadPdf } from "@/lib/uploadCompleteness";
+import { loadNoteBalanceRoundStatus } from "@/lib/noteBalanceStatus";
 
 // Groups a label like "Public Self - full" under section "Public Self".
 // Labels with no " - " (e.g. "9 Points Type summary") are their own section.
@@ -319,6 +320,11 @@ export async function POST(req: Request) {
     await saveEnhancedContent(assessment.id, result.enhanced, foundFields);
     await refreshFallbackTopAttributes(assessment.id);
 
+    // After the PDF is saved, tell EmoSpace whether this round still needs a
+    // Note Balance print screen. The low-data PDF check above is unchanged:
+    // a missing chart stays a per-field miss, not an incomplete-file reject.
+    const noteBalanceStatus = await loadNoteBalanceRoundStatus(assessment.id);
+
     return NextResponse.json({
       ok: true,
       template: result.template,
@@ -340,6 +346,8 @@ export async function POST(req: Request) {
       // report and noticing something's missing, or digging through server
       // logs / the saved .txt file.
       missingFields: notFound.map((f) => f.label),
+      needsNoteBalanceScreenshot: noteBalanceStatus.needsNoteBalanceScreenshot,
+      noteBalanceComplete: noteBalanceStatus.noteBalanceComplete,
     });
   } catch (err) {
     console.error("Template fact extraction failed:", err);

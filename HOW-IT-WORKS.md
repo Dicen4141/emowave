@@ -111,6 +111,12 @@ scoped to the "is this the client I already have open" check only; a general
 fuzzy search across all clients would risk merging two different people who
 share a first name.
 
+If the Emotional Notes PDF only shows part of the Note Balance chart, those
+12 values stay missing and EmoSpace asks for a print screen of the full
+chart. That image is read with the same Gemini Vision step as the PDF chart,
+saved onto the **same round**, and used by Journey Overview. A complete Note
+Balance needs no extra upload.
+
 ## Step 4 — Extraction turns a PDF into facts
 
 `POST /api/extract-facts` → `extractTemplateFacts()` reads the PDF with

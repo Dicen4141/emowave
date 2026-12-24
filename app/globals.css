@@ -412,6 +412,21 @@ input[type="file"]::file-selector-button:hover {
   align-items: center;
 }
 
+.note-balance-prompt {
+  margin-top: 16px;
+  padding: 12px 14px;
+  border: 1px solid color-mix(in srgb, var(--warning, #d9832b) 55%, var(--border, #2a3548));
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--warning, #d9832b) 10%, transparent);
+}
+
+.note-balance-prompt-title {
+  margin: 0 0 6px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--warning, #d9832b);
+}
+
 /* Inputs inside a flex row shouldn't stretch to 100% and wrap everything. */
 .uploader input[type="text"],
 .uploader input[type="number"],
