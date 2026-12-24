@@ -14,6 +14,7 @@ import {
   type PendingQuantemoClient,
   type QuantemoDirectoryUser,
 } from "@/lib/workspaceClients";
+import { EXTRACT_UPLOAD_TIMEOUT_MS, extractUploadTimeoutMessage, isAbortError } from "@/lib/uploadTimeout";
 
 type AssessmentSummary = {
   id: string;
@@ -35,6 +36,10 @@ type ExtractResult = {
   clientName?: string | null;
   missingFields?: string[];
   redirectedFrom?: string | null;
+  incomplete?: boolean;
+  fieldsFound?: number;
+  fieldsExpected?: number;
+  missingParts?: string[];
 };
 
 // Finance is deliberately absent: the Financial Wealth Management report
@@ -582,43 +587,59 @@ function WorkspaceView() {
     // "whichever round is newest for this name" and getting it wrong when
     // you're viewing an older one.
     let uploadTarget = selectedId;
-    for (const file of files) {
-      const formData = new FormData();
-      formData.append("pdf", file);
-      formData.append("newRound", String(remainingForcesNewRound));
-      if (uploadTarget) formData.append("targetAssessmentId", uploadTarget);
-      remainingForcesNewRound = false;
-      try {
-        const res = await fetch("/api/extract-facts", { method: "POST", body: formData });
-        const data = await res.json();
-        collected.push({ fileName: file.name, ok: res.ok, ...data });
-        if (res.ok && data.assessmentId) {
-          lastAssessmentId = data.assessmentId;
-          uploadTarget = data.assessmentId;
+    try {
+      for (const file of files) {
+        const formData = new FormData();
+        formData.append("pdf", file);
+        formData.append("newRound", String(remainingForcesNewRound));
+        if (uploadTarget) formData.append("targetAssessmentId", uploadTarget);
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), EXTRACT_UPLOAD_TIMEOUT_MS);
+        try {
+          const res = await fetch("/api/extract-facts", { method: "POST", body: formData, signal: controller.signal });
+          const data = await res.json();
+          collected.push({ fileName: file.name, ok: res.ok, ...data });
+          if (res.ok && data.assessmentId) {
+            lastAssessmentId = data.assessmentId;
+            uploadTarget = data.assessmentId;
+            remainingForcesNewRound = false;
+          }
+        } catch (e) {
+          collected.push({
+            fileName: file.name,
+            ok: false,
+            error: isAbortError(e) ? extractUploadTimeoutMessage() : e instanceof Error ? e.message : "Network error.",
+          });
+        } finally {
+          clearTimeout(timer);
         }
-      } catch (e) {
-        collected.push({ fileName: file.name, ok: false, error: e instanceof Error ? e.message : "Network error." });
+        setUploadResults([...collected]);
+        setUploadProgress((p) => (p ? { done: p.done + 1, total: p.total } : null));
       }
-      setUploadResults([...collected]);
-      setUploadProgress((p) => (p ? { done: p.done + 1, total: p.total } : null));
+
+      await loadAssessments(lastAssessmentId ?? selectedId);
+      if (lastAssessmentId) loadSources(lastAssessmentId);
+
+      // The batch is extracted — now send whatever this round's customer paid
+      // for, without anyone clicking Deliver. Runs here rather than inside
+      // /api/extract-facts so the gap check sees the COMPLETE round: per-file,
+      // a three-source round would be judged on the first file alone.
+      //
+      // Only for a round that actually took data. A batch where every file
+      // failed changed nothing, so there's nothing new to send.
+      const target = lastAssessmentId ?? selectedId;
+      if (target && collected.some((r) => r.ok)) await runAutoDeliver(target);
+
+      // Keep the chosen files when something failed so the admin can replace
+      // a thin PDF and upload the correction into the same open round.
+      if (collected.length > 0 && collected.every((r) => r.ok)) {
+        setFiles([]);
+        setNewRound(false);
+      }
+    } finally {
+      setUploading(false);
+      setUploadProgress(null);
     }
-
-    setUploading(false);
-    setUploadProgress(null);
-    setFiles([]);
-    setNewRound(false);
-    await loadAssessments(lastAssessmentId ?? selectedId);
-    if (lastAssessmentId) loadSources(lastAssessmentId);
-
-    // The batch is extracted — now send whatever this round's customer paid
-    // for, without anyone clicking Deliver. Runs here rather than inside
-    // /api/extract-facts so the gap check sees the COMPLETE round: per-file,
-    // a three-source round would be judged on the first file alone.
-    //
-    // Only for a round that actually took data. A batch where every file
-    // failed changed nothing, so there's nothing new to send.
-    const target = lastAssessmentId ?? selectedId;
-    if (target && collected.some((r) => r.ok)) await runAutoDeliver(target);
   }
 
   /**
@@ -1510,7 +1531,9 @@ function WorkspaceView() {
                 {uploadResults.map((r, i) => (
                   <div key={i} style={{ marginBottom: 6 }}>
                     <p className="doc-meta" style={{ margin: 0, color: r.ok ? "var(--success)" : "var(--danger)" }}>
-                      {r.fileName}: {r.ok ? `✓ ${r.template} → ${r.clientName ?? "assessment"} #${r.assessmentId}` : `⚠ ${r.error}`}
+                      {r.ok
+                        ? `${r.fileName}: ✓ ${r.template} → ${r.clientName ?? "assessment"} #${r.assessmentId}`
+                        : `⚠ ${r.error ?? `${r.fileName}: upload failed.`}`}
                     </p>
                     {/* A field the extractor recognizes but couldn't read (e.g. the Note
                         Balance chart image failing) used to only show up in a server log
