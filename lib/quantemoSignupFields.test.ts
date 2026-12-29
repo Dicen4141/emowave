@@ -102,4 +102,18 @@ describe("parseCustomerInput", () => {
     const parsed = parseCustomerInput(validBody({ dob: "" }));
     assert.equal(parsed.ok, false);
   });
+
+  it("accepts a blank email and still generates a password", () => {
+    const parsed = parseCustomerInput(validBody({ email: "" }));
+    assert.equal(parsed.ok, true);
+    if (!parsed.ok) return;
+    assert.equal(parsed.value.email, "");
+    const password = generateCustomerPassword("");
+    assert.equal(checkCustomerPassword(password, ""), null);
+  });
+
+  it("rejects a non-empty email that is not an address", () => {
+    const parsed = parseCustomerInput(validBody({ email: "not-an-email" }));
+    assert.equal(parsed.ok, false);
+  });
 });
