@@ -1500,8 +1500,8 @@ function WorkspaceView() {
               Quantemo email <span style={{ color: "var(--faint)", fontWeight: 400 }}>(optional)</span>
             </label>
             <p className="doc-meta" style={{ margin: "2px 0 0" }}>
-              Optional contact address for this client. An agent email is fine and can be reused for other clients. Leave blank
-              if you do not have one.
+              Links this client to their Quantemo account, which is what lets repeat purchases stack up as rounds instead of
+              separate clients. Leave blank to link later.
             </p>
             <input
               id="new-client-email"

@@ -1,5 +1,4 @@
 import { createClient } from "@supabase/supabase-js";
-import { clientRoundName, pickUniqueOrNamedMatch } from "./clientEmail";
 import { prisma } from "./db";
 import { isEmoWaveSku, reportSlugForSku } from "./reportSlug";
 
@@ -88,28 +87,6 @@ async function loadSubject(
 export type ProcessOrderResult = { ok: true; assessmentId: string; created: boolean } | { ok: false; reason: string };
 
 /**
- * Self-purchase lookup. A Quantemo uuid used to identify one person; staff
- * can now put the same agent mailbox on many clients, and those clients may
- * share the agent's uuid so reports can be delivered to that account. When
- * more than one self-client carries the uuid, attach only if the buyer's
- * name uniquely matches — otherwise open a new client rather than filing
- * this order under the wrong person.
- */
-async function findSelfClientForQuantemoUuid(uuid: string, expectedName: string) {
-  const candidates = await prisma.client.findMany({
-    where: { quantemoUuid: uuid, subjectProfileId: null },
-    include: {
-      assessments: {
-        orderBy: { createdAt: "desc" },
-        take: 1,
-        select: { customerId: true, subjectName: true },
-      },
-    },
-  });
-  return pickUniqueOrNamedMatch(candidates, (client) => clientRoundName(client.assessments[0]), expectedName);
-}
-
-/**
  * Turns one paid EmoWave Quantemo order into an EmoWave
  * Client + Assessment (a "round"), or finds the one that already exists for
  * it. Idempotent on Assessment.quantemoOrderId — safe to call twice for the
@@ -169,7 +146,7 @@ export async function processQuantemoOrder(order: QuantemoOrder): Promise<Proces
   let existingClient = subject
     ? await prisma.client.findUnique({ where: { subjectProfileId: subject.profileId } })
     : buyerRow.uuid
-      ? await findSelfClientForQuantemoUuid(buyerRow.uuid, buyerName)
+      ? await prisma.client.findFirst({ where: { quantemoUuid: buyerRow.uuid, subjectProfileId: null } })
       : null;
 
   // Migration case, and it only happens once per customer: everyone who bought
@@ -184,7 +161,9 @@ export async function processQuantemoOrder(order: QuantemoOrder): Promise<Proces
   // for a child or parent the buyer's own client is a different human, and
   // adopting it would merge two people.
   if (subject && !existingClient && subject.relationship === "self" && buyerRow.uuid) {
-    const legacy = await findSelfClientForQuantemoUuid(buyerRow.uuid, subject.name || buyerName);
+    const legacy = await prisma.client.findFirst({
+      where: { quantemoUuid: buyerRow.uuid, subjectProfileId: null },
+    });
     if (legacy) {
       existingClient = await prisma.client.update({
         where: { id: legacy.id },

@@ -1,4 +1,3 @@
-import { clientRoundName, pickUniqueOrNamedMatch } from "@/lib/clientEmail";
 import { prisma } from "@/lib/db";
 import { lookupQuantemoUser } from "@/lib/quantemo";
 import { isAdoptableQuantemoCustomer, lookupRegisteredQuantemoUser, registeredCustomerName } from "@/lib/quantemoRegistered";
@@ -16,9 +15,6 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
  * path as any other linked client.
  *
  * Idempotent: selecting the same person twice returns the existing round.
- * Email is not used as a match key — several clients may share an agent's
- * address, and attaching this Quantemo account to the first of those rows
- * would open the wrong person.
  */
 export async function adoptQuantemoClient(uuid: string): Promise<AdoptQuantemoClientResult> {
   if (!UUID_RE.test(uuid)) return { ok: false, status: 400, error: "A Quantemo customer id is required." };
@@ -35,23 +31,40 @@ export async function adoptQuantemoClient(uuid: string): Promise<AdoptQuantemoCl
 
   // Recheck inside the write so two staff selecting the same person at
   // once still land on one client. quantemoUuid is no longer unique
-  // (one account can hold a whole family, and several hand-added clients
-  // may share an agent account), so the lookup stays findMany.
+  // (one account can hold a family), so the lookup stays findFirst.
   return prisma.$transaction(async (tx) => {
-    const linked = await tx.client.findMany({
+    const linked = await tx.client.findFirst({
       where: { quantemoUuid: user.uuid, subjectProfileId: null },
-      include: {
-        assessments: {
-          orderBy: { createdAt: "desc" },
-          take: 1,
-          select: { id: true, customerId: true, subjectName: true },
-        },
-      },
+      select: { id: true },
     });
-    const existing = pickUniqueOrNamedMatch(linked, (client) => clientRoundName(client.assessments[0]), name);
-    if (existing) {
-      const round = existing.assessments[0];
+    if (linked) {
+      const round = await tx.assessment.findFirst({
+        where: { clientId: linked.id },
+        orderBy: { createdAt: "desc" },
+        select: { id: true },
+      });
       if (round) return { ok: true as const, assessmentId: round.id.toString(), created: false };
+    }
+
+    // A hand-added client may already carry this email without a Quantemo
+    // link. Reuse that record and attach the uuid so report import can find
+    // them, rather than opening a second person with the same address.
+    const byEmail = await tx.assessment.findFirst({
+      where: { customerEmail: { equals: email, mode: "insensitive" } },
+      orderBy: { createdAt: "desc" },
+      select: { id: true, clientId: true, client: { select: { id: true, quantemoUuid: true, subjectProfileId: true } } },
+    });
+    if (byEmail?.clientId) {
+      const client = byEmail.client;
+      if (client && !client.quantemoUuid && client.subjectProfileId === null) {
+        await tx.client.update({ where: { id: client.id }, data: { quantemoUuid: user.uuid } });
+      }
+      const round = await tx.assessment.findFirst({
+        where: { clientId: byEmail.clientId },
+        orderBy: { createdAt: "desc" },
+        select: { id: true },
+      });
+      return { ok: true as const, assessmentId: (round?.id ?? byEmail.id).toString(), created: false };
     }
 
     const created = await tx.assessment.create({

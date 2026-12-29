@@ -109,8 +109,7 @@ async function existingWorkspaceClients() {
 /**
  * Registered Quantemo customers who are not already in EmoSpace. The
  * directory is also returned so EmoSpace can apply the same hide rules to
- * EmoWave rows that already exist. Existing clients are recognised by linked
- * Quantemo uuid, not by email.
+ * EmoWave rows that already exist.
  */
 export async function listWorkspaceQuantemoDirectory(): Promise<{
   directory: QuantemoDirectoryUser[];

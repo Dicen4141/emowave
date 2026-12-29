@@ -109,11 +109,10 @@ const BASE_COLUMNS = "uuid, age, first_name, last_name, created_at";
 
 export async function lookupQuantemoUser(email: string): Promise<QuantemoUser | null> {
   const client = quantemoClient();
-  const normalized = email.trim().toLowerCase();
-  if (!client || !normalized) return null;
+  if (!client || !email) return null;
   try {
     const select = async (columns: string) =>
-      client.from("users").select(columns).eq("email", normalized).maybeSingle();
+      client.from("users").select(columns).eq("email", email).maybeSingle();
 
     let { data, error } = await select(dobColumnMissing ? BASE_COLUMNS : `${BASE_COLUMNS}, ${DOB_COLUMN}`);
     // Postgres reports an unknown column as 42703 and rejects the whole

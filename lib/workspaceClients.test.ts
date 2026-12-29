@@ -87,14 +87,11 @@ describe("pendingQuantemoClients", () => {
     assert.equal(pending[0]?.uuid, macson.uuid);
   });
 
-  it("does not duplicate a client already linked by Quantemo uuid", () => {
+  it("does not duplicate a client already linked by Quantemo uuid or email", () => {
     assert.equal(pendingQuantemoClients([macson], [{ quantemoUuid: macson.uuid, emails: [] }]).length, 0);
-  });
-
-  it("still offers the customer when another client only shares the email", () => {
     assert.equal(
       pendingQuantemoClients([macson], [{ quantemoUuid: null, emails: ["Khor1404@gmail.com"] }]).length,
-      1,
+      0,
     );
   });
 
@@ -194,20 +191,6 @@ describe("owner keep list", () => {
         LIVE_DIRECTORY,
       ),
       false,
-    );
-    assert.equal(
-      isVisibleWorkspaceAssessment(
-        { customerId: "Jane Real", customerEmail: "testt1975@gmail.com" },
-        LIVE_DIRECTORY,
-      ),
-      true,
-    );
-    assert.equal(
-      isVisibleWorkspaceAssessment(
-        { quantemoUuid: "u28", customerEmail: "tutuxiao888@gmail.com", customerId: "Jane Real" },
-        LIVE_DIRECTORY,
-      ),
-      true,
     );
   });
 });
