@@ -65,6 +65,10 @@ export default function FactsPage() {
         body: JSON.stringify({ customerEmail: emailDraft }),
       });
       if (res.ok) setSavedEmail(true);
+      else {
+        const data = await res.json().catch(() => ({}));
+        alert(typeof data.error === "string" ? data.error : "Could not save the email.");
+      }
     } finally {
       setSavingEmail(false);
     }
@@ -117,7 +121,7 @@ export default function FactsPage() {
       {selectedAssessmentId && detail && (
         <div className="card">
           <label style={{ display: "block", marginBottom: "4px" }}>
-            Client email <span style={{ fontWeight: 400, color: "var(--muted, #6b7280)" }}>(matched against Quantemo for age lookup)</span>
+            Client email <span style={{ fontWeight: 400, color: "var(--muted, #6b7280)" }}>(optional; an agent address can be reused)</span>
           </label>
           <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
             <input

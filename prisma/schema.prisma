@@ -84,10 +84,10 @@ model Assessment {
   subjectName              String?                    @map("subject_name")
   subjectDob               DateTime?                  @map("subject_dob") @db.Date
   subjectRelationship      String?                    @map("subject_relationship") // self | child | parent | spouse
-  // Admin-entered, matched against Quantemo's own users table by exact
-  // email (see lib/quantemo.ts) — customerId is just the client's extracted
-  // name, which isn't unique enough to match reliably (confirmed duplicate
-  // names in Quantemo's own data).
+  // Optional contact / report-recipient address. Staff may enter an agent's
+  // mailbox for many different clients, so this is not unique and is not
+  // used as identity. Blank is allowed. Age lookup uses it only when no
+  // other client carries the same address (see lib/renderEwFullReport.ts).
   customerEmail            String?                    @map("customer_email")
   fulfillmentType          String?                    @map("fulfillment_type")
   // Set only when this round was auto-created from a paid Quantemo order

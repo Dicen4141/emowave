@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { isPlausibleClientEmail, normalizeClientEmail } from "@/lib/clientEmail";
 import { prisma } from "@/lib/db";
 
 export const runtime = "nodejs";
@@ -84,9 +85,14 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
       return NextResponse.json({ error: "customerEmail must be a string." }, { status: 400 });
     }
 
+    const email = normalizeClientEmail(body.customerEmail);
+    if (email && !isPlausibleClientEmail(email)) {
+      return NextResponse.json({ error: "Enter a valid email address, or leave it blank." }, { status: 400 });
+    }
+
     const assessment = await prisma.assessment.update({
       where: { id: assessmentId },
-      data: { customerEmail: body.customerEmail.trim() || null },
+      data: { customerEmail: email },
     });
 
     return NextResponse.json({ id: assessment.id.toString(), customerEmail: assessment.customerEmail });

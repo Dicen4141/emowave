@@ -24,6 +24,21 @@ export type AssessmentWithFacts = Assessment & {
   journeyOverviewContent: JourneyOverviewContent | null;
 };
 
+async function lookupAgeIfEmailIsUnique(assessment: AssessmentWithFacts): Promise<number | null> {
+  const email = assessment.customerEmail?.trim();
+  if (!email) return null;
+  const shared = await prisma.assessment.findFirst({
+    where: {
+      customerEmail: { equals: email, mode: "insensitive" },
+      id: { not: assessment.id },
+      ...(assessment.clientId != null ? { OR: [{ clientId: null }, { clientId: { not: assessment.clientId } }] } : {}),
+    },
+    select: { id: true },
+  });
+  if (shared) return null;
+  return lookupQuantemoAge(email);
+}
+
 export function escapeHtml(s: string) {
   return s
     .replace(/&/g, "&amp;")
@@ -607,8 +622,12 @@ export async function renderEwFullReportHtml(
   // Falls back to the account only when the round names no subject, which is
   // every round bought before family profiles existed.
   const subjectAge = assessment.subjectDob ? ageFromDateOfBirth(assessment.subjectDob) : null;
-  const quantemoAge =
-    subjectAge ?? (assessment.customerEmail ? await lookupQuantemoAge(assessment.customerEmail) : null);
+  // Email is a contact address and may belong to an agent shared by several
+  // clients. Looking up Quantemo age from a reused mailbox would label this
+  // person's chart with someone else's age, so the lookup runs only when no
+  // other client carries the same address.
+  const emailAge = assessment.customerEmail ? await lookupAgeIfEmailIsUnique(assessment) : null;
+  const quantemoAge = subjectAge ?? emailAge;
   // The chart itself always plots all 12 ticks (one per Code/Value entry);
   // the age labels below are decoration and some clients' own chart leaves
   // the last one blank (confirmed against the client's reference image) —

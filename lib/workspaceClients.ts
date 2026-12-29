@@ -154,22 +154,18 @@ function normalizeUuid(uuid: string | null | undefined): string | null {
 /**
  * Quantemo customers who finished registering, are not test accounts, and
  * are not already an EmoWave client. Matching is by linked Quantemo uuid
- * first, then by email, so a hand-added client with the same address is
- * not offered a second time.
+ * only. Email is a contact address and may be shared across clients, so
+ * hiding a Quantemo customer because some other client used that mailbox
+ * would drop the real person from the dropdown.
  */
 export function pendingQuantemoClients(
   directory: QuantemoDirectoryUser[],
   existing: ExistingWorkspaceClient[],
 ): PendingQuantemoClient[] {
   const linkedUuids = new Set<string>();
-  const linkedEmails = new Set<string>();
   for (const client of existing) {
     const uuid = normalizeUuid(client.quantemoUuid);
     if (uuid) linkedUuids.add(uuid);
-    for (const email of client.emails) {
-      const normalized = normalizeEmail(email);
-      if (normalized) linkedEmails.add(normalized);
-    }
   }
 
   const pending: PendingQuantemoClient[] = [];
@@ -180,7 +176,7 @@ export function pendingQuantemoClients(
     const uuid = normalizeUuid(user.uuid);
     const email = normalizeEmail(user.email);
     if (!uuid || !email) continue;
-    if (linkedUuids.has(uuid) || linkedEmails.has(email) || seen.has(uuid)) continue;
+    if (linkedUuids.has(uuid) || seen.has(uuid)) continue;
     seen.add(uuid);
     pending.push({
       uuid: user.uuid,
@@ -194,47 +190,43 @@ export function pendingQuantemoClients(
 
 function directoryMatch(
   directory: QuantemoDirectoryUser[],
-  identity: { quantemoUuid?: string | null; email?: string | null },
+  identity: { quantemoUuid?: string | null },
 ): QuantemoDirectoryUser | null {
   const uuid = normalizeUuid(identity.quantemoUuid);
-  const email = normalizeEmail(identity.email);
-  if (uuid) {
-    const byUuid = directory.find((user) => normalizeUuid(user.uuid) === uuid);
-    if (byUuid) return byUuid;
-  }
-  if (email) {
-    const byEmail = directory.find((user) => normalizeEmail(user.email) === email);
-    if (byEmail) return byEmail;
-  }
-  return null;
+  if (!uuid) return null;
+  return directory.find((user) => normalizeUuid(user.uuid) === uuid) ?? null;
 }
 
 /**
  * Whether an EmoWave client/round should stay in the EmoSpace dropdown.
- * A linked Quantemo uuid or email is judged by that Quantemo profile.
- * An unlinked row is judged by its own name and email, so a later
- * hand-added real client still appears and a leftover test row does not.
+ * A linked Quantemo uuid is judged by that Quantemo profile. Email is not
+ * used: a real client may carry an agent's mailbox, including one that
+ * looks like a test address, and that must not hide the client.
+ * An unlinked row is judged by its own name, so a later hand-added real
+ * client still appears and a leftover test row does not.
  */
 export function isVisibleWorkspaceAssessment(
   assessment: WorkspaceAssessmentIdentity,
   directory: QuantemoDirectoryUser[],
 ): boolean {
-  const match = directoryMatch(directory, {
-    quantemoUuid: assessment.quantemoUuid,
-    email: assessment.customerEmail,
-  });
-  if (match && (!isSuccessfullyRegisteredQuantemoUser(match) || isQuantemoTestAccount(match))) {
-    return false;
-  }
-
-  // A leftover EmoWave label can still look like a test account even when
-  // the linked Quantemo uuid belongs to a kept person. Judge the row's own
-  // name and email as well, so those labels stay out of the dropdown.
   const name = (assessment.customerId ?? "").trim();
   const parts = name.split(/\s+/).filter(Boolean);
-  return !isQuantemoTestAccount({
+  const rowLooksLikeTest = isQuantemoTestAccount({
     firstName: parts[0] ?? null,
     lastName: parts.length > 1 ? parts.slice(1).join(" ") : null,
-    email: assessment.customerEmail,
   });
+  if (rowLooksLikeTest) return false;
+
+  const match = directoryMatch(directory, {
+    quantemoUuid: assessment.quantemoUuid,
+  });
+  if (match && (!isSuccessfullyRegisteredQuantemoUser(match) || isQuantemoTestAccount(match))) {
+    // A real client may be linked to an agent's Quantemo account so the
+    // report can be delivered there. Hide the row only when it is that
+    // Quantemo person, not when it merely shares the account.
+    const quantemoName = quantemoDisplayName(match.firstName, match.lastName, match.email).trim().toLowerCase();
+    if (!name || name.toLowerCase() === quantemoName) return false;
+  }
+
+  return true;
 }

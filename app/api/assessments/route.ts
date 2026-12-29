@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { getAdminUser } from "@/lib/adminAuth";
+import { isPlausibleClientEmail, normalizeClientEmail } from "@/lib/clientEmail";
 import { lookupQuantemoUser } from "@/lib/quantemo";
 import { listWorkspaceQuantemoDirectory } from "@/lib/quantemoRegistered";
 import type { QuantemoDirectoryUser } from "@/lib/workspaceClients";
@@ -68,8 +69,11 @@ export async function POST(req: Request) {
 
     const body = await req.json().catch(() => null);
     const name = typeof body?.name === "string" ? body.name.trim() : "";
-    const email = typeof body?.email === "string" ? body.email.trim() : "";
+    const email = normalizeClientEmail(body?.email);
     if (!name) return NextResponse.json({ error: "A client needs a name." }, { status: 400 });
+    if (email && !isPlausibleClientEmail(email)) {
+      return NextResponse.json({ error: "Enter a valid email address, or leave it blank." }, { status: 400 });
+    }
 
     // Matched case-insensitively on the same field extract-facts matches on,
     // so creating "jane doe" here and later uploading a PDF that reads
@@ -87,40 +91,35 @@ export async function POST(req: Request) {
       );
     }
 
-    // Resolve the Quantemo link now, while someone is here to type the email.
-    // Doing it at creation is what stops the backfill pile growing: an
-    // unlinked client has to be matched by hand later.
+    // Email is optional contact / report-recipient information. Staff often
+    // enter an agent's mailbox for many different people, so a missing
+    // Quantemo row is not an error and a reused address must never attach
+    // this new person to someone else's Client.
     const quantemo = email ? await lookupQuantemoUser(email) : null;
-    if (email && !quantemo) {
-      return NextResponse.json(
-        { error: `No Quantemo customer found with the email ${email}. Check the address, or leave it blank to link later.` },
-        { status: 422 },
-      );
-    }
+    const quantemoName = [quantemo?.firstName, quantemo?.lastName].filter(Boolean).join(" ").trim();
+    const emailBelongsToThisName =
+      Boolean(quantemo) && quantemoName.length > 0 && quantemoName.toLowerCase() === name.toLowerCase();
 
-    // An existing Client row for this Quantemo customer means they're a
-    // returning buyer — the new assessment becomes another ROUND against the
-    // same person rather than a second, disconnected client record.
-    //
-    // findFirst, not findUnique: quantemoUuid stopped being unique when one
-    // account became able to hold a whole family. This path is staff creating
-    // a round by hand, which is always for the account holder themselves, so
-    // it matches only the client with no family profile attached — otherwise
-    // it could pick up a child who happens to sit under the same account.
-    const client = quantemo
-      ? ((await prisma.client.findFirst({ where: { quantemoUuid: quantemo.uuid, subjectProfileId: null } })) ??
-        (await prisma.client.create({ data: { quantemoUuid: quantemo.uuid } })))
-      : await prisma.client.create({ data: {} });
+    // Always open a new Client, even when this Quantemo uuid is already on
+    // another person. Reusing the existing Client would merge two people who
+    // share an agent's mailbox. The uuid is still stored when Quantemo knows
+    // the address, so Record report / Send to Quantemo can deliver to that
+    // account — including an agent receiving the report on the client's behalf.
+    const client = await prisma.client.create({
+      data: { quantemoUuid: quantemo?.uuid ?? null },
+    });
 
     const created = await prisma.assessment.create({
       data: {
         customerId: name,
         status: "ready",
         clientId: client.id,
-        customerEmail: email || null,
+        customerEmail: email,
         // Snapshotted per round: Quantemo's users.age moves with every
         // birthday, but this round's report must keep saying what it said.
-        ageAtAssessment: quantemo?.age ?? null,
+        // Only copy the Quantemo age when the email looks like this person's
+        // own account — an agent's age must not freeze onto the client.
+        ageAtAssessment: emailBelongsToThisName ? (quantemo?.age ?? null) : null,
       },
     });
     return NextResponse.json({ ok: true, assessmentId: created.id.toString() }, { status: 201 });

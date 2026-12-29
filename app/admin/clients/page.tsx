@@ -198,8 +198,8 @@ export default function ClientsPage() {
     <div className="container wide">
       <h1>Clients</h1>
       <p className="subtitle" style={{ marginBottom: 18 }}>
-        Everyone on file, with the rounds and reports belonging to each. A client links to their Quantemo account by email — unlinked
-        ones still work, but their repeat purchases can&apos;t be recognised as the same person.
+        Everyone on file, with the rounds and reports belonging to each. A client links to their Quantemo account when that
+        account is known — unlinked ones still work, but their repeat purchases can&apos;t be recognised as the same person.
       </p>
 
       <div className="card">
