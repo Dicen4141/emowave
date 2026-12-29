@@ -18,6 +18,8 @@ import {
 type Created = {
   id: string;
   email: string;
+  contactEmail: string;
+  loginEmailKind: "entered" | "alias" | "placeholder";
   firstName: string;
   lastName: string;
   password: string;
@@ -304,7 +306,7 @@ export default function AddCustomerPage() {
             with the email and password below. No verification code. The password is shown only this once.
           </p>
           <div className="confirm-grid">
-            <span className="label">Email</span>
+            <span className="label">Login email</span>
             <code>{created.email}</code>
             <button type="button" className="btn-secondary" onClick={() => copy("email", created.email)}>
               {copied === "email" ? "Copied" : "Copy"}
@@ -315,6 +317,14 @@ export default function AddCustomerPage() {
               {copied === "password" ? "Copied" : "Copy"}
             </button>
           </div>
+          <p className="field-hint" style={{ marginTop: 12 }}>
+            Sign in with the login email above, not a different contact address.
+            {created.loginEmailKind === "alias"
+              ? ` The contact email ${created.contactEmail} was already registered, so this unique login was created. On Gmail and similar providers, mail to the +address still arrives in the original inbox.`
+              : created.loginEmailKind === "placeholder"
+                ? " No contact email was entered, so this unique placeholder login was created. Copy it now — it is the address used to sign in."
+                : ""}
+          </p>
           <p className="field-hint" style={{ marginTop: 12 }}>
             Customer role is free, not admin.
             {created.referredByName
@@ -353,16 +363,20 @@ export default function AddCustomerPage() {
             />
           </label>
           <label className="stack-field span-2">
-            Email
+            Email <span className="field-opt">optional</span>
             <input
               type="email"
               value={form.email}
               onChange={(e) => update("email", e.target.value)}
-              required
               autoComplete="off"
               spellCheck={false}
               disabled={submitting}
             />
+            <span className="field-hint">
+              Leave blank to create a unique placeholder login. If this email is already used, a unique login such as
+              agent+clientname@gmail.com is created so this customer still gets their own account. The Account ready
+              screen shows the actual login email.
+            </span>
           </label>
           <label className="stack-field span-2">
             Password

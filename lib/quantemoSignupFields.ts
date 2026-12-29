@@ -212,6 +212,7 @@ export function whatsappError(reason: "empty" | "country" | "length"): string {
 }
 
 export type ParsedCustomer = {
+  /** Contact email as typed. Empty when staff left the field blank. */
   email: string;
   password: string;
   firstName: string;
@@ -268,8 +269,11 @@ export function parseCustomerInput(raw: unknown): { ok: true; value: ParsedCusto
 
   if (!firstName || firstName.length > 80) return { ok: false, error: "Enter a first name (80 characters or fewer)." };
   if (!lastName || lastName.length > 80) return { ok: false, error: "Enter a last name (80 characters or fewer)." };
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254) {
-    return { ok: false, error: "Enter a valid email address." };
+  // Office Add customer only. Public signup still requires an email on
+  // Quantemo's own form. Blank is allowed here; a non-empty value must
+  // still be a real address.
+  if (email && (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254)) {
+    return { ok: false, error: "Enter a valid email address, or leave it blank." };
   }
   if (!validDob(dob)) return { ok: false, error: "Enter a real date of birth. Quantemo accepts ages from 1 to 120." };
   if (!GENDERS.includes(gender as Gender)) return { ok: false, error: "Choose a gender." };

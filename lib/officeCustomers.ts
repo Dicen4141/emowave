@@ -1,6 +1,7 @@
 import { randomBytes } from "crypto";
 import { createClient } from "@supabase/supabase-js";
 import { parseCustomerInput, type ParsedCustomer } from "@/lib/quantemoSignupFields";
+import { aliasLoginCandidates, placeholderLoginEmail } from "@/lib/officeLoginEmail";
 import {
   REFERRER_ROLES,
   normalizeReferrerRole,
@@ -97,9 +98,15 @@ const WALLET_KINDS = ["RM", "DC", "DP"] as const;
 /** Set on auth app_metadata for every account this form creates. */
 export const OFFICE_FLAG = "created_by_office";
 
+export type LoginEmailKind = "entered" | "alias" | "placeholder";
+
 export type CreatedCustomer = {
   id: string;
+  /** The unique address this account signs in with. */
   email: string;
+  /** What staff typed, or empty when the field was left blank. */
+  contactEmail: string;
+  loginEmailKind: LoginEmailKind;
   firstName: string;
   lastName: string;
   /** Shown once, to the staff member who just created the account. Not stored. */
@@ -217,6 +224,8 @@ async function deleteAuthUser(id: string): Promise<boolean> {
  */
 async function createAuthUser(
   input: ParsedCustomer,
+  loginEmail: string,
+  loginEmailKind: LoginEmailKind,
   staffEmail: string,
   referredByCode: string | null,
 ): Promise<{ ok: true; user: AuthUserRecord } | Fail> {
@@ -228,7 +237,7 @@ async function createAuthUser(
     method: "POST",
     headers: authHeaders(cfg.serviceKey),
     body: JSON.stringify({
-      email: input.email,
+      email: loginEmail,
       password: input.password,
       email_confirm: true,
       // Same shape createProfile reads back out of user_metadata after the OTP.
@@ -242,13 +251,19 @@ async function createAuthUser(
         gender: input.gender,
         country: input.country,
         [OFFICE_FLAG]: true,
+        office_contact_email: input.email || null,
+        office_login_email_kind: loginEmailKind,
       },
       // No `role` key. EmoWave admin is app_metadata.role; leaving it unset
       // means this person is not staff. The office marker is tracking only.
+      // Contact email lives here too: user_metadata is editable by the
+      // signed-in customer, app_metadata is not.
       app_metadata: {
         [OFFICE_FLAG]: true,
         created_by_office_staff: staffEmail,
         created_by_office_at: createdAt,
+        office_contact_email: input.email || null,
+        office_login_email_kind: loginEmailKind,
       },
     }),
   });
@@ -460,6 +475,46 @@ async function existingProfile(email: string): Promise<{ id: number; uuid: strin
   return data ?? null;
 }
 
+async function loginEmailTaken(email: string): Promise<boolean> {
+  return (await existingProfile(email)) !== null;
+}
+
+/**
+ * Pick the unique address this new account will sign in with.
+ *
+ * A new unused contact email is used as-is. A reused address becomes a
+ * +tag alias so the agent still receives mail, and each customer still
+ * gets their own Quantemo login. A blank contact email becomes a unique
+ * non-deliverable placeholder. Existing accounts are never rewritten.
+ */
+async function allocateLoginEmail(
+  input: ParsedCustomer,
+  reserved: Set<string> = new Set(),
+): Promise<{ loginEmail: string; kind: LoginEmailKind } | Fail> {
+  const taken = async (email: string) => reserved.has(email) || (await loginEmailTaken(email));
+
+  if (!input.email) {
+    for (let attempt = 0; attempt < 8; attempt++) {
+      const loginEmail = placeholderLoginEmail(randomBytes(6).toString("hex"));
+      if (!(await taken(loginEmail))) return { loginEmail, kind: "placeholder" };
+    }
+    return { ok: false, status: 502, error: "Could not generate a unique placeholder login email. Nothing was saved." };
+  }
+
+  if (!(await taken(input.email))) {
+    return { loginEmail: input.email, kind: "entered" };
+  }
+
+  for (const candidate of aliasLoginCandidates(input.email, input.firstName, input.lastName)) {
+    if (!(await taken(candidate))) return { loginEmail: candidate, kind: "alias" };
+  }
+  return {
+    ok: false,
+    status: 409,
+    error: "That email is already registered, and a unique login alias could not be created. Try a different contact email.",
+  };
+}
+
 async function deleteProfile(profileId: number): Promise<void> {
   const admin = db();
   // wallets.user_id does not cascade, so it has to go first or the users
@@ -491,32 +546,10 @@ export async function createOfficeCustomer(staffEmail: string, raw: unknown): Pr
 
   if (!authConfig()) return { ok: false, status: 503, error: "Quantemo is not configured on this server." };
 
-  let profile: { id: number | string; uuid: string } | null;
-  try {
-    profile = await existingProfile(input.email);
-  } catch (err) {
-    console.error("Quantemo profile lookup failed:", err);
-    return { ok: false, status: 502, error: "Quantemo could not be reached. Nothing was saved." };
-  }
-  if (profile) {
-    const auth = await getAuthUser(profile.uuid);
-    if (!auth) {
-      return {
-        ok: false,
-        status: 409,
-        error:
-          "A Quantemo profile already exists for this email, but its login was removed. The address is still held by that profile, so a new account can't be created until the leftover profile is deleted.",
-      };
-    }
-    const unfinished = !auth.email_confirmed_at;
-    return {
-      ok: false,
-      status: 409,
-      error: unfinished
-        ? "This email is already registered on Quantemo, but the address was never verified. That unfinished account is still holding it — remove the login before creating a new one."
-        : "This email is already registered on Quantemo.",
-    };
-  }
+  const reserved = new Set<string>();
+  let loginEmail = "";
+  let loginEmailKind: LoginEmailKind = "entered";
+  let created: { ok: true; user: AuthUserRecord } | Fail | null = null;
 
   const upline = await resolveReferrer(input.referrerId);
   if ("ok" in upline) return upline;
@@ -529,8 +562,33 @@ export async function createOfficeCustomer(staffEmail: string, raw: unknown): Pr
     return { ok: false, status: 502, error: "Quantemo could not assign a referral code. Nothing was saved." };
   }
 
-  const created = await createAuthUser(input, staffEmail, upline.referredByCode);
-  if (!created.ok) return created;
+  // Auth can still hold an address that public.users does not, for example
+  // an unfinished signup. Leave that existing login alone and try the next
+  // unique alias or placeholder instead of taking the address over.
+  for (let attempt = 0; attempt < 8; attempt++) {
+    let allocated: { loginEmail: string; kind: LoginEmailKind } | Fail;
+    try {
+      allocated = await allocateLoginEmail(input, reserved);
+    } catch (err) {
+      console.error("Quantemo profile lookup failed:", err);
+      return { ok: false, status: 502, error: "Quantemo could not be reached. Nothing was saved." };
+    }
+    if ("ok" in allocated) return allocated;
+
+    loginEmail = allocated.loginEmail;
+    loginEmailKind = allocated.kind;
+    created = await createAuthUser(input, loginEmail, loginEmailKind, staffEmail, upline.referredByCode);
+    if (created.ok) break;
+    if (created.status !== 409) return created;
+    reserved.add(loginEmail);
+  }
+  if (!created?.ok) {
+    return {
+      ok: false,
+      status: 409,
+      error: "Could not create a unique login email for this customer. Try a different contact email, or leave it blank.",
+    };
+  }
 
   // The chosen referrer's code is stored only after the server has looked it
   // up from their user id. createProfile writes the same columns; role, is_super_admin
@@ -542,7 +600,7 @@ export async function createOfficeCustomer(staffEmail: string, raw: unknown): Pr
       uuid: created.user.id,
       first_name: input.firstName,
       last_name: input.lastName,
-      email: input.email,
+      email: loginEmail,
       password_hash: PASSWORD_HASH_SENTINEL,
       date_of_birth: input.dob,
       gender: input.gender,
@@ -560,9 +618,9 @@ export async function createOfficeCustomer(staffEmail: string, raw: unknown): Pr
   if (error || !data) {
     console.error("Quantemo profile insert failed:", error?.message);
     const duplicate = error?.code === "23505" || (error?.message ?? "").toLowerCase().includes("duplicate");
-    const rolled = await rollbackAuth(created.user.id, input.email);
+    const rolled = await rollbackAuth(created.user.id, loginEmail);
     if (duplicate && rolled.ok === false && rolled.error === PROFILE_INSERT_FAILED) {
-      return { ok: false, status: 409, error: "This email is already registered on Quantemo." };
+      return { ok: false, status: 409, error: "This login email is already registered on Quantemo." };
     }
     return rolled;
   }
@@ -582,7 +640,7 @@ export async function createOfficeCustomer(staffEmail: string, raw: unknown): Pr
       return {
         ok: false,
         status: 502,
-        error: `The new account for ${input.email} was not an ordinary customer, and it could not be fully removed. Delete it in Supabase before using this email again.`,
+        error: `The new account for ${loginEmail} was not an ordinary customer, and it could not be fully removed. Delete it in Supabase before using this email again.`,
       };
     }
     return { ok: false, status: 502, error: "The new profile was not an ordinary customer, so it was removed." };
@@ -609,7 +667,9 @@ export async function createOfficeCustomer(staffEmail: string, raw: unknown): Pr
     ok: true,
     customer: {
       id: created.user.id,
-      email: input.email,
+      email: loginEmail,
+      contactEmail: input.email,
+      loginEmailKind,
       firstName: input.firstName,
       lastName: input.lastName,
       password: input.password,
